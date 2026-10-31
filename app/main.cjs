@@ -110,8 +110,8 @@ else {
     consoleApp = createConsole({ root, port: 0, nodeExecutable: runtimeNode,
       onQuit: () => app.quit(),
       filePicker: async kind => {
-        const result = await dialog.showOpenDialog(window, { title: kind === 'workspace' ? '选择工作区目录' : kind === 'folder' ? '选择微信数据库目录' : '选择程序', properties: ['folder','workspace'].includes(kind) ? ['openDirectory'] : ['openFile'], ...(kind === 'exe' ? { filters: [{ name: '程序', extensions: ['exe'] }] } : {}) });
-        return result.canceled ? '' : result.filePaths[0];
+        const result = await dialog.showOpenDialog(window, { title: kind === 'workspace' ? '选择工作区目录' : kind === 'folder' ? '选择微信数据库目录' : kind === 'images' ? '选择素材图片（可多选）' : '选择程序', properties: ['folder','workspace'].includes(kind) ? ['openDirectory'] : kind === 'images' ? ['openFile', 'multiSelections'] : ['openFile'], ...(kind === 'exe' ? { filters: [{ name: '程序', extensions: ['exe'] }] } : kind === 'images' ? { filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] } : {}) });
+        return result.canceled ? '' : (kind === 'images' ? result.filePaths.join('\n') : result.filePaths[0]);
       },
     });
     splashProgress('正在启动本机控制台…');

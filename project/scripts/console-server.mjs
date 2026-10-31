@@ -273,7 +273,7 @@ export function createConsole({ root = projectRoot, port = 3210, runner, readerS
     const checkRevision = readerRevision();
     const initialConfigRevision = snapshot().revision;
     const spec = connectRequest ? {} : command(body.action, body);
-    spec.timeoutMs = ['setup', 'hook-build', 'hook-test'].includes(body.action) ? 1200000 : String(body.action).startsWith('whale-') ? 900000 : ['start', 'restart'].includes(body.action) ? 180000 : 150000;
+    spec.timeoutMs = ['setup', 'hook-build', 'hook-test'].includes(body.action) ? 1200000 : body.action === 'whale-video-make' ? 3600000 : String(body.action).startsWith('whale-') ? 900000 : ['start', 'restart'].includes(body.action) ? 180000 : 150000;
     const id = crypto.randomUUID();
     const job = { id, action: body.action, state: 'running', startedAt: Date.now(), output: '', exitCode: null };
     jobs.set(id, job); activeJob = id; latestJob = id;
@@ -581,7 +581,7 @@ export function createConsole({ root = projectRoot, port = 3210, runner, readerS
         return reply(200, { ok: true, revision: hash(body.content), categories: categorySnapshot() });
       }
       if (route === '/api/browse') {
-        if (!['exe', 'folder', 'workspace'].includes(body.kind)) throw fault('无效的文件类型。');
+        if (!['exe', 'folder', 'workspace', 'images'].includes(body.kind)) throw fault('无效的文件类型。');
         return reply(200, { path: filePicker ? await filePicker(body.kind) : await nativeHelper(body.kind) });
       }
       if (route === '/api/dsh-reopened') {

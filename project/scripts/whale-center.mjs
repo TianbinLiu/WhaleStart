@@ -66,6 +66,20 @@ const SCHEMAS = {
     ['max_comments_per_day', 'int', '每天最多评论', '', 0, 20],
     ['min_gap_minutes', 'int', '两条评论间隔分钟', '', 0, 1440],
     ['request_window_seconds', 'int', '要求有效秒数', '主人的要求在这段时间内有效；她读视频可能要几分钟。', 60, 3600],
+    ['auto_reply.replies', 'bool', '自动回复：回复我评论的人', '有人在评论区回复鲸鲸的评论时，用她的人格回一句。'],
+    ['auto_reply.at', 'bool', '自动回复：@我的', '评论区里 @鲸鲸 的也回。'],
+    ['auto_reply.dm', 'bool', '自动回复：私信', '收到私信时回复（只回文字）。'],
+    ['auto_reply.max_per_day', 'int', '自动回复每天上限', '', 0, 100],
+    ['auto_reply.interval_minutes', 'int', '检查间隔分钟', '多久看一次新消息。', 2, 120],
+  ] },
+  video: { file: 'config/whale-video.json', title: '发视频', fields: [
+    ['enabled', 'bool', '允许发视频', '关掉后「生成并发布」按钮不可用。'],
+    ['model', 'text', '火山引擎模型 ID', '方舟控制台开通的视频生成模型或接入点，例如 doubao-seedance-1-0-lite-i2v-250428。'],
+    ['resolution', 'choice:480p,720p,1080p', '分辨率', ''],
+    ['ratio', 'choice:16:9,9:16,1:1', '画幅', ''],
+    ['duration', 'int', '每段画面秒数', '每张素材图生成一段。', 2, 12],
+    ['max_per_day', 'int', '每天最多发布', '', 0, 10],
+    ['tid', 'int', 'B站分区 ID', '21 = 日常，138 = 搞笑，171 = 电子竞技，230 = 软件应用。', 1, 999],
   ] },
   moments: { file: 'config/whale-moments.json', title: '朋友圈', fields: [
     ['enabled', 'bool', '允许发朋友圈', ''],
@@ -209,6 +223,12 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     } catch (error) { return { configured: true, error: error.message, at: Date.now(), stale: balanceCache.value }; }
   }
   async function saveSecret(body = {}) {
+    if ('volcengineKey' in body) {
+      const volc = String(body.volcengineKey ?? '').trim();
+      if (volc && !/^[A-Za-z0-9_-]{16,}$/.test(volc)) throw fault('这不像火山引擎方舟的 API Key。');
+      writeJson(SECRETS_FILE, { ...secrets(), volcengineKey: volc }); try { fs.chmodSync(SECRETS_FILE, 0o600); } catch {}
+      return { volcengineKey: !!volc };
+    }
     const key = String(body.deepseekKey ?? '').trim();
     if (!key) { writeJson(SECRETS_FILE, { ...secrets(), deepseekKey: '' }); balanceCache = { at: 0, value: null }; return { configured: false }; }
     if (!/^sk-[A-Za-z0-9_-]{16,}$/.test(key)) throw fault('这不像 DeepSeek 的 API Key（应以 sk- 开头的一串字母数字）。');
@@ -321,6 +341,37 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     return { hidden: cleanIds(saved.hidden), labels: Object.fromEntries(Object.entries(saved.labels ?? {}).filter(([id, name]) => ID_OK(id) && cleanName(name)).map(([id, name]) => [id, cleanName(name)])),
       order: cleanIds(saved.order), folders: (Array.isArray(saved.folders) ? saved.folders : []).filter(f => f && /^folder:[\w-]+$/.test(String(f.id))).slice(0, 40).map(f => ({ id: String(f.id), name: cleanName(f.name) || '文件夹', items: cleanIds(f.items) })) };
   }
+  const PENDING_VIDEO = path.join(root, 'state', 'whale-video-pending.json');
+  function queueVideo(body = {}) {
+    const prompt = String(body.prompt ?? '').trim().slice(0, 1000);
+    if (prompt.length < 4) throw fault('先写清楚这条视频要讲什么。');
+    const images = [...new Set((Array.isArray(body.images) ? body.images : []).map(String))].filter(p => /\.(png|jpe?g|webp|bmp)$/i.test(p) && path.isAbsolute(p) && fs.existsSync(p)).slice(0, 6);
+    if (!body.dry && !secrets().volcengineKey) throw fault('先填火山引擎 API Key。');
+    if (!secrets().deepseekKey) throw fault('先填 DeepSeek API Key（写文案要用）。');
+    const pending = { prompt, images, publish: body.publish !== false && !body.dry, dry: !!body.dry, title: String(body.title ?? '').trim().slice(0, 80), queuedAt: Date.now() };
+    writeJson(PENDING_VIDEO, pending);
+    return { ...pending, images: images.length };
+  }
+  // the auto-reply cycle runs on its own clock while any of its switches is on
+  let autoReplyBusy = false, autoReplyLast = 0;
+  function autoReplyTick() {
+    try {
+      const a = optionalJson(path.join(root, 'config/whale-bili.json')).auto_reply ?? {};
+      if (!(a.replies || a.at || a.dm) || autoReplyBusy) return;
+      if (!fs.existsSync(BILI_PYTHON) || !fs.existsSync(whale('bili_autoreply.py'))) return;
+      const every = Math.max(2, Number(a.interval_minutes) || 10) * 60000;
+      if (Date.now() - autoReplyLast < every) return;
+      autoReplyLast = Date.now(); autoReplyBusy = true;
+      const child = spawn(BILI_PYTHON, ['-X', 'utf8', whale('bili_autoreply.py'), '--once'], { windowsHide: true, cwd: WHALE_HOME });
+      let out = '';
+      child.stdout.on('data', chunk => { out += chunk; });
+      child.on('error', () => { autoReplyBusy = false; });
+      child.on('close', () => { autoReplyBusy = false; });
+      setTimeout(() => { try { child.kill(); } catch {} }, 240000);
+    } catch { autoReplyBusy = false; }
+  }
+  const autoReplyTimer = setInterval(autoReplyTick, 60000); autoReplyTimer.unref?.();
+
   function mapWrite(body = {}) {
     const current = mapRead();
     const next = {
@@ -397,6 +448,10 @@ export function createWhaleCenter({ root, backup, getStatus }) {
         duty: { perDay: dutyConfig.perDay ?? 0, peakValley: dutyConfig.peakValley === true, pickedToday: dutyState.day === today() ? dutyState.picked ?? 0 : 0 },
         comment: { enabled: biliConfig.comment === true, today: sinceMidnight(comments.map(item => item.at)), limit: biliConfig.max_comments_per_day ?? 0, recent: comments.slice(-3).reverse().map(item => ({ at: item.at, bvid: item.bvid, text: String(item.text ?? '').slice(0, 80) })) },
         scout: { latest: reports.at(-1)?.slice(0, 10) ?? null, scheduled: fs.existsSync(SCOUT_TASK), available: fs.existsSync(whale('scout/scout.py')) && fs.existsSync(BILI_PYTHON) },
+        autoReply: (() => { const s = optionalJson(whale('state/bili-autoreply.json'), {}); const a = biliConfig.auto_reply ?? {}; return { on: !!(a.replies || a.at || a.dm), modes: { replies: !!a.replies, at: !!a.at, dm: !!a.dm }, interval: a.interval_minutes ?? 10, limit: a.max_per_day ?? 20,
+          today: (s.sent ?? []).filter(x => x.day === today()).length, lastRun: s.lastRun ? s.lastRun * 1000 : null, lastResult: s.lastResult ?? null, recent: (s.sent ?? []).slice(-3).reverse().map(x => ({ at: x.at * 1000, kind: x.kind, who: x.who, text: x.text, bvid: x.bvid ?? null, dry: !!x.dry })), available: fs.existsSync(whale('bili_autoreply.py')) && fs.existsSync(BILI_PYTHON) }; })(),
+        video: (() => { const vc = optionalJson(path.join(root, 'config/whale-video.json')); const list = optionalJson(whale('state/bili-videos.json'), { videos: [] }).videos ?? []; return { enabled: vc.enabled !== false, model: vc.model ?? '', limit: vc.max_per_day ?? 2, today: list.filter(v => v.day === today() && v.status === 'published').length,
+          recent: list.slice(-4).reverse().map(v => ({ id: v.id, at: v.at * 1000, title: v.title ?? '', status: v.status, bvid: v.bvid ?? null, error: v.error ?? '', seconds: v.seconds ?? null, file: v.file ?? '', dry: !!v.dry })), keyConfigured: !!secrets().volcengineKey, available: fs.existsSync(whale('bili_video.py')) && fs.existsSync(BILI_PYTHON), voiceReady: voice?.ok === true }; })(),
       },
     };
   }
@@ -405,7 +460,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     'sing.log': ['唱歌', whale('sing.log')], 'bubble.log': ['语音气泡', whale('bubble.log')], 'daemon.log': ['语音服务', whale('daemon.log')],
     'feiyu-daemon.log': ['肥鱼声音模型', whale('feiyu-daemon.log')], 'calls.log': ['通话', whale('call/calls.log')], 'watch.log': ['来电监听', whale('call/watch.log')],
     'moments.log': ['朋友圈', whale('moments.log')], 'admin.log': ['群管理', whale('admin.log')], 'bili.log': ['B站评论', whale('bili.log')],
-    'duty.log': ['刷B站', path.join(DUTY_HOME, 'duty.log')], 'restart-all.log': ['DSH 重启', whale('restart-all.log')],
+    'duty.log': ['刷B站', path.join(DUTY_HOME, 'duty.log')], 'bili-autoreply.log': ['B站自动回复', whale('bili-autoreply.log')], 'bili-video.log': ['发视频', whale('bili-video.log')], 'restart-all.log': ['DSH 重启', whale('restart-all.log')],
   };
 
   function configRead(name) {
@@ -434,6 +489,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
       else if (field.type === 'int') { next = Number(value); if (!Number.isInteger(next) || next < field.min || next > field.max) throw fault(`「${field.label}」需要 ${field.min}–${field.max} 的整数。`); }
       else if (field.type === 'time') { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(value))) throw fault(`「${field.label}」请填 HH:MM。`); next = String(value); }
       else if (field.type.startsWith('choice:')) { const options = field.type.slice(7).split(','); if (!options.includes(String(value))) throw fault(`「${field.label}」只能是 ${options.join(' / ')}。`); next = String(value); }
+      else if (field.type === 'text') next = String(value ?? '').replace(/[\r\n]/g, ' ').trim().slice(0, 200);
       else throw fault('不支持的字段类型。');
       setPath(config, route, next);
     }
@@ -469,6 +525,9 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     if (action === 'whale-call-restart') return ps('whale-component.ps1', 'call');
     if (action === 'whale-scout') return { exe: BILI_PYTHON, args: ['-X', 'utf8', whale('scout/scout.py')] };
     if (action === 'whale-plugin-apply') return ps('whale-plugin.ps1');
+    if (action === 'whale-video-make') return { exe: BILI_PYTHON, args: ['-X', 'utf8', whale('bili_video.py'), PENDING_VIDEO] };
+    if (action === 'whale-video-dry') return { exe: BILI_PYTHON, args: ['-X', 'utf8', whale('bili_video.py'), PENDING_VIDEO, '--dry-run'] };
+    if (action === 'whale-autoreply-run') return { exe: BILI_PYTHON, args: ['-X', 'utf8', whale('bili_autoreply.py'), '--once'] };
     return null;
   }
 
@@ -486,6 +545,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     if (method === 'GET' && route === '/api/whale/balance') return balance(url.searchParams.get('force') === '1');
     if (method === 'POST' && route === '/api/whale/secret') return saveSecret(body);
     if (method === 'POST' && route === '/api/whale/ask') return ask(body);
+    if (method === 'POST' && route === '/api/whale/video-queue') return queueVideo(body);
     throw fault('接口不存在。', 404);
   }
 
