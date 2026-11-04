@@ -567,6 +567,8 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
   const stars=document.getElementById('whale-stars');
   if(stars&&!reduced){for(let i=0;i<26;i++){const s=document.createElement('span');s.style.left=(Math.random()*100).toFixed(1)+'%';s.style.top=(Math.random()*100).toFixed(1)+'%';s.style.animationDuration=(14+Math.random()*16).toFixed(1)+'s';s.style.animationDelay=(-Math.random()*20).toFixed(1)+'s';s.style.width=s.style.height=(2+Math.random()*3).toFixed(1)+'px';stars.appendChild(s);}}
   // theme wipe: the new theme spreads from a point like a wave (View Transitions), falling back to a plain switch
+  // every press of the hub flips the theme: light ↔ dark, wiping out from the button
+  const nextTheme=()=>document.documentElement.dataset.theme==='dark'?'light':'dark';
   function themeWipe(fromEl,next){
    const current=document.documentElement.dataset.theme==='dark'?'dark':'light';
    if(next===current)return;
@@ -605,7 +607,7 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
    modal(env.ready?'环境检查':'第一次启动前，先补齐这些',`<p class="modal-description">${env.ready?'必需项都齐了。':`还差 ${required} 项必需的${optional?`，另有 ${optional} 项可选`:''}。补好后点「重新检查」。`}</p><ul class="whale-checks">${ordered.map(checkMarkup).join('')}</ul><p class="subtle whale-env-parts">一键启动会一起带起：${Object.entries(env.components??{}).filter(([,on])=>on).map(([k])=>esc(env.componentLabels?.[k]??k)).join('、')||'只有微信、DSH 和基础服务'}。可在「设置 → 一键启动组件」里改，或右键组件圆圈。</p><div class="modal-actions"><button type="button" class="button" data-close>稍后再说</button><button type="button" class="button" id="whale-env-recheck">重新检查</button>${startAfter?`<button type="button" class="button primary" id="whale-env-start" ${env.ready?'':'disabled'}>开始启动</button>`:''}</div>`);
    const box=document.getElementById('modal-content');
    box.querySelector('#whale-env-recheck')?.addEventListener('click',async()=>{try{const next=await api('/api/whale/env');pageState.env=next;openOnboarding(next,{startAfter});}catch(error){toast(error.message);}});
-   box.querySelector('#whale-env-start')?.addEventListener('click',()=>{closeModal();shockwave();themeWipe(centre,'dark');runAction('whale-start-all');});
+   box.querySelector('#whale-env-start')?.addEventListener('click',()=>{closeModal();shockwave();themeWipe(centre,nextTheme());runAction('whale-start-all');});
    box.querySelectorAll('[data-whale-onboard-focus]').forEach(b=>b.addEventListener('click',()=>{closeModal();go([b.dataset.whaleOnboardFocus]);}));
    box.querySelectorAll('[data-whale-onboard-go]').forEach(a=>a.addEventListener('click',()=>closeModal()));
    box.querySelectorAll('[data-whale-onboard-run]').forEach(b=>b.addEventListener('click',()=>{closeModal();runAction(b.dataset.whaleOnboardRun);}));
@@ -865,8 +867,8 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
   centre.addEventListener('click',()=>{
    if(pageState.path.length){go([]);return;}
    const mode=centre.dataset.hubMode;
-   if(mode==='on')return confirmAction('全部关闭','停止服务并关闭 DSH、语音程序和机器人的微信。群里会收不到回复，直到再次一键启动。你自己的微信不受影响。','全部关闭',()=>{themeWipe(centre,'light');runAction('whale-stop-all');});
-   if(mode!=='busy')preflight().then(ok=>{if(ok){shockwave();themeWipe(centre,'dark');runAction('whale-start-all');}}).catch(error=>toast(error.message));
+   if(mode==='on')return confirmAction('全部关闭','停止服务并关闭 DSH、语音程序和机器人的微信。群里会收不到回复，直到再次一键启动。你自己的微信不受影响。','全部关闭',()=>{themeWipe(centre,nextTheme());runAction('whale-stop-all');});
+   if(mode!=='busy')preflight().then(ok=>{if(ok){shockwave();themeWipe(centre,nextTheme());runAction('whale-start-all');}}).catch(error=>toast(error.message));
   });
   function paintJobLine(){
    const job=document.getElementById('whale-job');if(!job)return;

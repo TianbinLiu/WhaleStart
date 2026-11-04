@@ -386,7 +386,7 @@ export function createConsole({ root = projectRoot, port = 3210, runner, readerS
         assets['/process-recovery.js']=['process-recovery.js','text/javascript; charset=utf-8'];assets['/process-recovery.css']=['process-recovery.css','text/css; charset=utf-8'];
         assets['/dsh-access.js']=['dsh-access.js','text/javascript; charset=utf-8'];assets['/extensions.js']=['extensions.js','text/javascript; charset=utf-8'];
         assets['/whale-center.js']=['whale-center.js','text/javascript; charset=utf-8'];assets['/whale-center.css']=['whale-center.css','text/css; charset=utf-8'];
-        assets['/whale-pet/DSniang1.png']=['whale-pet/DSniang1.png','image/png'];assets['/whale-pet/rua.gif']=['whale-pet/rua.gif','image/gif'];
+        assets['/whale-pet/DSniang1.png']=['whale-pet/DSniang1.png','image/png'];assets['/whale-pet/rua.gif']=['whale-pet/rua.gif','image/gif'];assets['/whale-pet/hub-awake.png']=['whale-pet/hub-awake.png','image/png'];assets['/whale-pet/hub-sleep.png']=['whale-pet/hub-sleep.png','image/png'];
         if (!assets[route]) return reply(404, { error: '页面不存在。' });
         const [file, type] = assets[route]; return reply(200, fs.readFileSync(path.join(publicDir, file)), type);
       }

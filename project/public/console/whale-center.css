@@ -414,3 +414,17 @@ body.whale-only .loading-state::after{content:"";position:absolute;width:190px;h
 .whale-files li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .whale-check-line{display:flex;align-items:center;gap:8px;font-size:12px;margin:6px 0 8px;cursor:pointer}
 .whale-square .whale-key{margin-top:8px}
+
+/* ===== the hub wears the pet: awake sprite when 鲸鲸 is online, asleep sprite (eyes shut, Zzz) when everything is off ===== */
+.whale-centre[data-hub-mode=on] .whale-centre-face,.whale-centre[data-hub-mode=off] .whale-centre-face{background-size:cover;background-position:center;background-repeat:no-repeat;justify-content:flex-end;padding-bottom:12%;gap:2px}
+.whale-centre[data-hub-mode=on] .whale-centre-face{background-image:url(/whale-pet/hub-awake.png);background-color:#c4d4fa;color:#162052}
+.whale-centre[data-hub-mode=off] .whale-centre-face{background-image:url(/whale-pet/hub-sleep.png);background-color:#141c3a;color:#e6ebff}
+.whale-centre[data-hub-mode=on] .whale-centre-face::after,.whale-centre[data-hub-mode=off] .whale-centre-face::after{content:"";position:absolute;left:0;right:0;bottom:0;height:46%;background:linear-gradient(to top,var(--hub-veil) 0%,var(--hub-veil) 28%,transparent 100%);pointer-events:none}
+.whale-centre[data-hub-mode=on] .whale-centre-face{--hub-veil:#e6eefecc}
+.whale-centre[data-hub-mode=off] .whale-centre-face{--hub-veil:#0d1430d9}
+.whale-centre[data-hub-mode=on] .whale-centre-face strong,.whale-centre[data-hub-mode=off] .whale-centre-face strong,.whale-centre[data-hub-mode=on] .whale-centre-face>span:not(.whale-centre-sheen),.whale-centre[data-hub-mode=off] .whale-centre-face>span:not(.whale-centre-sheen){position:relative;z-index:1;text-shadow:0 1px 2px #ffffff80}
+.whale-centre[data-hub-mode=off] .whale-centre-face strong,.whale-centre[data-hub-mode=off] .whale-centre-face>span:not(.whale-centre-sheen){text-shadow:0 1px 2px #00000099}
+.whale-centre[data-hub-mode=on] .whale-centre-sheen,.whale-centre[data-hub-mode=off] .whale-centre-sheen{opacity:.5}
+.whale-centre.is-aside[data-hub-mode=on] .whale-centre-face,.whale-centre.is-aside[data-hub-mode=off] .whale-centre-face{padding-bottom:0;justify-content:center}
+.whale-centre.is-aside[data-hub-mode=on] .whale-centre-face strong,.whale-centre.is-aside[data-hub-mode=off] .whale-centre-face strong{opacity:0}
+.whale-centre.is-aside[data-hub-mode=on] .whale-centre-face::after,.whale-centre.is-aside[data-hub-mode=off] .whale-centre-face::after{display:none}
