@@ -29,6 +29,14 @@ function Hook-Ready {
     } catch { return $false }
 }
 
+# 0. Say which optional parts this start brings up (config\whale-components.json, edited in the client).
+$componentsFile = Join-Path $root 'config\whale-components.json'
+$components = @{ voice = $true; call = $true; moments = $true; bili_autoreply = $false; video = $false }
+if (Test-Path -LiteralPath $componentsFile) { $saved = Get-Content -LiteralPath $componentsFile -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($p in $saved.PSObject.Properties) { $components[$p.Name] = [bool]$p.Value } }
+$labels = [ordered]@{ voice = '语音服务'; call = '来电接听'; moments = '朋友圈'; bili_autoreply = 'B站自动回复'; video = 'B站发视频' }
+$on = @($labels.Keys | Where-Object { $components[$_] } | ForEach-Object { $labels[$_] })
+Write-Output ('一键启动组件: ' + $(if ($on.Count) { $on -join '、' } else { '只有微信、DSH 和基础服务' }))
+
 # 1. The matching WeChat client. The user's everyday WeChat is never touched: the two cannot run together.
 Step '检查微信客户端'
 $wechats = @(Get-CimInstance Win32_Process -Filter "Name='Weixin.exe'" | Where-Object { $_.CommandLine -notmatch '--type=|--crashpad-handler' })
