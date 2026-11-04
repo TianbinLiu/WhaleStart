@@ -328,7 +328,7 @@ export function createConsole({ root = projectRoot, port = 3210, runner, readerS
       if (code === 0 && body.action === 'reader-check' && checkRevision === readerRevision()) {
         atomic(preferenceFile, { ...optionalJson(preferenceFile), readerVerifiedRevision: checkRevision }); job.readerConfigured = true;
       }
-      if (code === 0 && ['start', 'restart', 'whale-start-all', 'whale-dsh-restart', 'whale-plugin-apply'].includes(body.action)) {
+      if (code === 0 && ['start', 'restart', 'whale-start-all', 'whale-dsh-restart', 'whale-plugin-apply', 'whale-dsh-setup'].includes(body.action)) {
         if(initialConfigRevision!==snapshot().revision)throw fault('设置在启动期间发生变化，请重新应用。',409);
         if(optionalJson(preferenceFile).dshRestartRequired){
           const health=await remote('http://127.0.0.1:'+snapshot().config.ports.dshPlugin+'/health',fs.readFileSync(path.join(root,'state/social-dsh-token.txt'),'utf8').trim());

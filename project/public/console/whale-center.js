@@ -15,6 +15,7 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
   'whale-call-restart':['重启来电监听','结束来电监听进程，等待它重新就绪。'],
   'whale-scout':['扫描新插件','在 B 站和插件目录里找新的鲸鱼娘插件，只读代码并写报告，不安装。'],
   'whale-plugin-apply':['应用插件改动','用 DSH 自带的命令行安装或卸载插件，然后完整重开 DSH。'],
+  'whale-dsh-setup':['把插件装进 DSH','把微信插件（和语音组件，如果装了）登记到 DSH 的 desktop 配置里，然后完整重开 DSH。'],
   'whale-video-make':['生成并发布视频','DeepSeek 写文案，鲸鲸自己配音，火山引擎生成画面，合成后上传到 B 站小号。'],
   'whale-autoreply-run':['现在检查B站消息','立刻跑一轮自动回复：看有没有新的评论回复、@ 和私信。'],
   'whale-video-dry':['试运行视频流程','不调用火山引擎、不上传：用色卡代替画面，走一遍文案、配音和合成。'],
@@ -61,11 +62,11 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
  // data that only the opened component needs (its json settings, sessions, sticker pool, report)
  async function loadForPath(){
   const head=pageState.path[0];
-  const wanted=head==='voice'?['call','voice']:head==='group'?['admin']:head==='moments'?['moments']:head==='bili'?['bili','video']:[];
+  const wanted=head==='voice'?['call','voice']:head==='group'?['admin']:head==='moments'?['moments']:head==='bili'?['bili']:head==='publish'?['video']:head==='settings'?['components']:[];
   for(const name of wanted)if(!pageState.configs[name])pageState.configs[name]=await api('/api/whale/config?name='+name);
   if(head==='chats'&&!pageState.sessions.length){try{pageState.sessions=(await api('/api/sessions')).sessions??[];}catch{pageState.sessions=[];}}
   if(head==='stickers'&&!pageState.stickerPool){try{pageState.stickerPool=await api('/api/sticker-pool');}catch{pageState.stickerPool={count:0,waiting:0,legacyWaiting:0};}}
-  if(head==='bili'&&!pageState.report){try{pageState.report=await api('/api/whale/report');}catch{pageState.report=null;}}
+  if((head==='bili'||head==='scout')&&!pageState.report){try{pageState.report=await api('/api/whale/report');}catch{pageState.report=null;}}
  }
 
  // ---------- the tree ----------
@@ -107,13 +108,13 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
     sq('model','模型',S(true),field('模型提供方标识','dsh.provider',{help:'与 DSH 中的 provider 标识一致。'})+field('模型标识','dsh.model',{help:'图片理解需要当前模型支持图片输入。'}),'','m'),
     sq('path','DSH 程序',S(true),field('DSH 程序位置','runtime.dshDesktop',{full:true,browse:'exe',placeholder:'选择 DeepSeek Harness.exe'}),'','m'),
    ],'dsh'),
-   circle('voice','语音',v.daemon.healthy?(v.feiyu.healthy?'声音模型已加载':'等待声音模型'):'未运行',S(v.daemon.healthy&&v.feiyu.healthy,v.daemon.running||v.daemon.healthy),()=>[
+   circle('voice','语音',v.daemon.healthy?(v.feiyu.healthy?'声音模型已加载':'等待声音模型'):o.components?.voice===false?'未加入一键启动':'未运行',S(v.daemon.healthy&&v.feiyu.healthy,v.daemon.running||v.daemon.healthy),()=>[
     sq('daemon','语音服务',S(v.daemon.healthy,v.daemon.running),v.daemon.healthy?'在线 · 端口 7865':v.daemon.running?'进程在，还没就绪':'未运行，DSH 插件会拉起',btn('whale-voice-restart','重启')),
     sq('feiyu','肥鱼声音模型',S(v.feiyu.healthy,true),v.feiyu.healthy?'已加载，风格 '+esc(v.feiyu.style):'第一次语音请求时自动加载，约 40 秒'),
     sq('today','今天',S(v.today.voice<v.today.voiceLimit,true),`语音 ${quota(v.today.voice,v.today.voiceLimit)}<br>唱歌 ${quota(v.today.sing,v.today.singLimit)}${v.singing?'<br><b>正在制作一首</b>':''}`),
     sq('last','最近',S(true),`<span class="whale-sq-mono">${esc((v.lastSing||'还没唱过').slice(0,80))}</span><br><span class="whale-sq-mono">${esc((v.lastBubble||'').slice(0,80))}</span>`),
     whaleConfigSquare('voice'),
-    circle('call','通话',c.watcher.running?(c.enabled?'来电自动接听':'接听已关闭'):'监听未运行',S(c.watcher.running&&c.enabled,c.watcher.running),()=>[
+    circle('call','通话',c.watcher.running?(c.enabled?'来电自动接听':'接听已关闭'):o.components?.call===false?'未加入一键启动':'监听未运行',S(c.watcher.running&&c.enabled,c.watcher.running),()=>[
      sq('watcher','来电监听',S(c.watcher.running,false),c.watcher.running?(c.watcher.ready?'就绪':'启动中')+(c.watcher.lastLine?'<br><span class="whale-sq-mono">'+esc(c.watcher.lastLine.slice(0,60))+'</span>':''):'未运行，DSH 插件会拉起',btn('whale-call-restart','重启')),
      sq('today','今天',S(true),`接听 ${quota(c.today.inbound,c.today.inboundLimit)}<br>拨出 ${quota(c.today.outbound,c.today.outboundLimit)}`),
      sq('recent','最近通话',S(true),c.recent.length?c.recent.slice(0,4).map(i=>`${i.kind==='in'?'接':'拨'} ${esc(i.who)} · ${when(i.at)}${i.seconds?` · ${i.seconds} 秒`:''}`).join('<br>'):'还没有通话'),
@@ -127,8 +128,8 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
     whaleConfigSquare('admin'),
    ],'group'),
    circle('moments','朋友圈',`今天 ${quota(g.moments.today,g.moments.limit)}`,S(g.moments.enabled,true),()=>[
-    sq('today','今天',S(g.moments.enabled,true),`${quota(g.moments.today,g.moments.limit)} 条 · ${g.moments.visibility==='private'?'仅自己可见':'所有人可见'}`),
-    sq('recent','最近',S(true),g.moments.recent.length?g.moments.recent.map(i=>`${when(i.at)} ${esc(i.text.slice(0,40))}`).join('<br>'):'还没发过'),
+    sq('today','今天',S(g.moments.enabled,true),`${quota(g.moments.today,g.moments.limit)} 条 · ${g.moments.visibility==='private'?'仅自己可见':'所有人可见'}`+(o.components?.moments===false?'<br>未加入一键启动':g.moments.spontaneous?`<br>自己想发就发：每天 ${g.moments.spontaneousPerDay} 条${g.moments.nextSlot?'，下一条约 '+when(g.moments.nextSlot):g.moments.planned?'，今天的发完了':'，时间等 DSH 开着时安排'}`:'<br>只在被要求或唱完歌时发')),
+    sq('recent','最近',S(true),g.moments.recent.length?g.moments.recent.map(i=>`${when(i.at)} <span class="whale-sq-mono">${esc({sing:'唱歌',life:'聊天',daily:'日常',musing:'感悟',share:'分享'}[i.kind]??'')}</span> ${esc(i.text.slice(0,40))}`).join('<br>'):'还没发过'),
     whaleConfigSquare('moments'),
    ],'moments'),
    circle('bili','B站',b.loggedIn?'小号已登录':'小号未登录',S(b.loggedIn,true),()=>[
@@ -137,18 +138,18 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
     sq('comments','评论',S(b.comment.enabled,true),`今天 ${quota(b.comment.today,b.comment.limit)}`+(b.comment.recent.length?'<br>'+b.comment.recent.map(i=>`<a href="https://www.bilibili.com/video/${esc(i.bvid)}" target="_blank" rel="noreferrer">${esc(i.bvid)}</a> ${esc(i.text.slice(0,30))}`).join('<br>'):''),'','m'),
     sq('autoreply','自动回复',S(b.autoReply.on&&b.autoReply.available,b.autoReply.available),(b.autoReply.on?`开着：${[b.autoReply.modes.replies&&'回复我的',b.autoReply.modes.at&&'@我的',b.autoReply.modes.dm&&'私信'].filter(Boolean).join('、')} · 每 ${b.autoReply.interval} 分钟看一次 · 今天 ${quota(b.autoReply.today,b.autoReply.limit)}`:'没开。在下面「B站评论设置」里勾选要自动回复的类型')+(b.autoReply.lastRun?`<br>上次检查 ${when(b.autoReply.lastRun)}`:'')+(b.autoReply.recent.length?'<br>'+b.autoReply.recent.map(r=>`<span class="whale-sq-mono">${esc(r.kind==='dm'?'私信':r.kind==='at'?'@':'回复')}</span> ${esc(r.who)}：${esc(r.text.slice(0,30))}${r.dry?'（试运行）':''}`).join('<br>'):''),b.autoReply.available?btn('whale-autoreply-run','现在检查')+act2('bili-autoreply.log','日志'):'','m'),
     whaleConfigSquare('bili'),
-    circle('publish','发视频',b.video.recent.length?`最近 ${b.video.recent[0].status==='published'?'已发布':b.video.recent[0].status==='failed'?'失败':b.video.recent[0].status==='making'?'制作中':'已生成'}`:'还没发过',S(b.video.keyConfigured&&b.video.enabled,b.video.available),()=>[
-     sq('make','制作与发布',S(b.video.keyConfigured&&b.video.enabled&&b.video.voiceReady,true),videoMakerMarkup(b),'','xl'),
-     sq('key','火山引擎 API Key',S(b.video.keyConfigured,true),(b.video.keyConfigured?'已保存，只存在这台电脑上。':'画面由火山引擎方舟的视频生成模型来画，需要你自己的 Key（按量付费）。')+`<div class="whale-key"><div class="row"><input type="password" id="whale-volc-key" placeholder="${b.video.keyConfigured?'重新粘贴以替换':'粘贴方舟 API Key'}" autocomplete="off" spellcheck="false" aria-label="火山引擎 API Key"><button type="button" class="button small primary" data-whale-video-key-save>保存</button></div><ol><li>打开 <a href="https://console.volcengine.com/ark" target="_blank" rel="noopener noreferrer">火山方舟控制台</a>，在「API Key 管理」创建一个 Key</li><li>在「开通管理」开通一个视频生成模型（Seedance 系列），把模型 ID 填进下面的「发视频」设置</li><li>没有素材图时按文字生成画面，有图时每张图生成一段</li></ol><span class="subtle" id="whale-volc-status"></span></div>`,'','m'),
-     sq('recent','最近视频',S(b.video.recent.some(v=>v.status==='published'),true),`今天已发 ${quota(b.video.today,b.video.limit)}`+(b.video.recent.length?'<br>'+b.video.recent.map(v=>`${esc(when(v.at))} ${v.bvid?`<a href="https://www.bilibili.com/video/${esc(v.bvid)}" target="_blank" rel="noreferrer">${esc(v.bvid)}</a> `:''}${esc((v.title||'（未命名）').slice(0,24))} · ${esc(v.status==='published'?'已发布':v.status==='failed'?'失败：'+v.error.slice(0,40):v.status==='making'?'制作中':'已生成未发布')}${v.dry?'（试运行）':''}`).join('<br>'):'<br>还没有'),act2('bili-video.log','日志'),'m'),
-     whaleConfigSquare('video'),
-    ],'send'),
-    circle('scout','插件周报',b.scout.latest?'最近 '+b.scout.latest:'还没有报告',S(b.scout.scheduled,true),()=>[
-     sq('task','定时任务',S(b.scout.scheduled,true),b.scout.scheduled?'每周日 10:00，Claude 开着时运行':'没有定时任务'),
-     sq('run','现在扫描',S(b.scout.available,true),'只读代码，不安装，大约两分钟',b.scout.available?btn('whale-scout','扫描'):''),
-     sq('report','最近一份',S(!!b.scout.latest,true),pageState.report?.content?markdown(pageState.report.content):'还没有报告','','l'),
-    ],'scout'),
    ],'bili'),
+   circle('publish','发视频',b.video.recent.length?`最近 ${b.video.recent[0].status==='published'?'已发布':b.video.recent[0].status==='failed'?'失败':b.video.recent[0].status==='making'?'制作中':'已生成'}`:'还没发过',S(b.video.keyConfigured&&b.video.enabled,b.video.available),()=>[
+    sq('make','制作与发布',S(b.video.keyConfigured&&b.video.enabled&&b.video.voiceReady,true),videoMakerMarkup(b),'','xl'),
+    sq('key','火山引擎 API Key',S(b.video.keyConfigured,true),(b.video.keyConfigured?'已保存，只存在这台电脑上。':'画面由火山引擎方舟的视频生成模型来画，需要你自己的 Key（按量付费）。')+`<div class="whale-key"><div class="row"><input type="password" id="whale-volc-key" placeholder="${b.video.keyConfigured?'重新粘贴以替换':'粘贴方舟 API Key'}" autocomplete="off" spellcheck="false" aria-label="火山引擎 API Key"><button type="button" class="button small primary" data-whale-video-key-save>保存</button></div><ol><li>打开 <a href="https://console.volcengine.com/ark" target="_blank" rel="noopener noreferrer">火山方舟控制台</a>，在「API Key 管理」创建一个 Key</li><li>在「开通管理」开通一个视频生成模型（Seedance 系列），把模型 ID 填进下面的「发视频」设置</li><li>没有素材图时按文字生成画面，有图时每张图生成一段</li></ol><span class="subtle" id="whale-volc-status"></span></div>`,'','m'),
+    sq('recent','最近视频',S(b.video.recent.some(v=>v.status==='published'),true),`今天已发 ${quota(b.video.today,b.video.limit)}`+(b.video.recent.length?'<br>'+b.video.recent.map(v=>`${esc(when(v.at))} ${v.bvid?`<a href="https://www.bilibili.com/video/${esc(v.bvid)}" target="_blank" rel="noreferrer">${esc(v.bvid)}</a> `:''}${esc((v.title||'（未命名）').slice(0,24))} · ${esc(v.status==='published'?'已发布':v.status==='failed'?'失败：'+v.error.slice(0,40):v.status==='making'?'制作中':'已生成未发布')}${v.dry?'（试运行）':''}`).join('<br>'):'<br>还没有'),act2('bili-video.log','日志'),'m'),
+    whaleConfigSquare('video'),
+   ],'send'),
+   circle('scout','插件周报',b.scout.latest?'最近 '+b.scout.latest:'还没有报告',S(b.scout.scheduled,true),()=>[
+    sq('task','定时任务',S(b.scout.scheduled,true),b.scout.scheduled?'每周日 10:00，Claude 开着时运行':'没有定时任务'),
+    sq('run','现在扫描',S(b.scout.available,true),'只读代码，不安装，大约两分钟',b.scout.available?btn('whale-scout','扫描'):''),
+    sq('report','最近一份',S(!!b.scout.latest,true),pageState.report?.content?markdown(pageState.report.content):'还没有报告','','l'),
+   ],'scout'),
    circle('chats','聊天',`${chatKeys().length} 个允许的聊天`,S(chatKeys().length>0,true),()=>[
     ...chatKeys().map(c=>chatCircle(c)),
     sq('add','添加聊天',S(true),'从电脑微信的好友和群聊里选择允许鲸鲸参与的聊天',`<button class="button small" data-add-chat-kind="groups">添加群聊</button><button class="button small" data-add-chat-kind="private">添加好友</button>`),
@@ -213,6 +214,7 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
      sq('env','运行环境',S(true),'验证内置的 Node、Python 和读取依赖',act('setup','验证')),
      panel('recover','端口与进程排查',()=>{state.settingsSection='diagnostics';return legacy.diagnostics();},null),
     ],'tool'),
+    whaleConfigSquare('components'),
     sq('appearance','外观',S(true),'主题与背景图片',`<button class="button small" data-layout-control="theme-button">切换主题</button><button class="button small" data-layout-control="appearance-button">背景图片</button>`),
    ],'settings'),
    circle('logs','日志','各组件的记录',S(true),()=>[
@@ -594,18 +596,19 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
   }
   function checkMarkup(c){
    const fix=c.ok?'':c.fix?.input?`<div class="whale-key"><div class="row"><input type="password" id="whale-key-input" placeholder="sk-…" autocomplete="off" spellcheck="false" aria-label="DeepSeek API Key"><button type="button" class="button small primary" id="whale-key-save">保存并校验</button></div><ol><li>打开 <a href="${API_KEYS_URL}" target="_blank" rel="noopener noreferrer">DeepSeek 开放平台 → API keys</a>（没有账号先注册）</li><li>点「创建 API key」，随便起个名字</li><li>复制 sk- 开头的那串粘到上面，它只显示一次，丢了就再创建一个</li><li>账户没余额的话先去 <a href="${TOP_UP_URL}" target="_blank" rel="noopener noreferrer">充值</a>，不然模型调不动</li></ol><span class="subtle" id="whale-key-status">Key 只保存在这台电脑的 state 目录里，不会写进日志。</span></div>`
-    :`<div class="button-row">${c.fix?.link?`<a class="button small" href="${esc(c.fix.link)}" target="_blank" rel="noopener noreferrer">${esc(c.fix.text??'打开')}</a>`:''}${c.fix?.hash?`<a class="button small" href="${esc(c.fix.hash)}" data-whale-onboard-go>${esc(c.fix.text??'去配置')}</a>`:''}${c.fix?.focus?`<button type="button" class="button small" data-whale-onboard-focus="${esc(c.fix.focus)}">${esc(c.fix.text??'去看看')}</button>`:''}${c.fix?.action?`<button type="button" class="button small" data-action="${esc(c.fix.action)}">${esc(c.fix.text??'执行')}</button>`:''}</div>`;
+    :`<div class="button-row">${c.fix?.link?`<a class="button small" href="${esc(c.fix.link)}" target="_blank" rel="noopener noreferrer">${esc(c.fix.text??'打开')}</a>`:''}${c.fix?.hash?`<a class="button small" href="${esc(c.fix.hash)}" data-whale-onboard-go>${esc(c.fix.text??'去配置')}</a>`:''}${c.fix?.focus?`<button type="button" class="button small" data-whale-onboard-focus="${esc(c.fix.focus)}">${esc(c.fix.text??'去看看')}</button>`:''}${c.fix?.action?`<button type="button" class="button small" data-action="${esc(c.fix.action)}">${esc(c.fix.text??'执行')}</button>`:''}${c.fix?.whaleAction?`<button type="button" class="button small primary" data-whale-onboard-run="${esc(c.fix.whaleAction)}">${esc(c.fix.text??'执行')}</button>`:''}</div>`;
    return `<li class="whale-check ${c.ok?'ok':c.required?'bad':'warn'}">${dot(c.ok?'ok':c.required?'off':'warn')}<div><strong>${esc(c.label)}<span class="whale-check-tag">${c.required?'必须':'可选'}</span></strong><p>${esc(c.detail)}</p>${fix}</div></li>`;
   }
   function openOnboarding(env,{startAfter=true}={}){
    const required=env.checks.filter(c=>c.required&&!c.ok).length,optional=env.checks.filter(c=>!c.required&&!c.ok).length;
    const ordered=[...env.checks].sort((a,b)=>(a.ok?1:0)-(b.ok?1:0)||(b.required?1:0)-(a.required?1:0));
-   modal(env.ready?'环境检查':'第一次启动前，先补齐这些',`<p class="modal-description">${env.ready?'必需项都齐了。':`还差 ${required} 项必需的${optional?`，另有 ${optional} 项可选`:''}。补好后点「重新检查」。`}</p><ul class="whale-checks">${ordered.map(checkMarkup).join('')}</ul><div class="modal-actions"><button type="button" class="button" data-close>稍后再说</button><button type="button" class="button" id="whale-env-recheck">重新检查</button>${startAfter?`<button type="button" class="button primary" id="whale-env-start" ${env.ready?'':'disabled'}>开始启动</button>`:''}</div>`);
+   modal(env.ready?'环境检查':'第一次启动前，先补齐这些',`<p class="modal-description">${env.ready?'必需项都齐了。':`还差 ${required} 项必需的${optional?`，另有 ${optional} 项可选`:''}。补好后点「重新检查」。`}</p><ul class="whale-checks">${ordered.map(checkMarkup).join('')}</ul><p class="subtle whale-env-parts">一键启动会一起带起：${Object.entries(env.components??{}).filter(([,on])=>on).map(([k])=>esc(env.componentLabels?.[k]??k)).join('、')||'只有微信、DSH 和基础服务'}。可在「设置 → 一键启动组件」里改，或右键组件圆圈。</p><div class="modal-actions"><button type="button" class="button" data-close>稍后再说</button><button type="button" class="button" id="whale-env-recheck">重新检查</button>${startAfter?`<button type="button" class="button primary" id="whale-env-start" ${env.ready?'':'disabled'}>开始启动</button>`:''}</div>`);
    const box=document.getElementById('modal-content');
    box.querySelector('#whale-env-recheck')?.addEventListener('click',async()=>{try{const next=await api('/api/whale/env');pageState.env=next;openOnboarding(next,{startAfter});}catch(error){toast(error.message);}});
    box.querySelector('#whale-env-start')?.addEventListener('click',()=>{closeModal();shockwave();themeWipe(centre,'dark');runAction('whale-start-all');});
    box.querySelectorAll('[data-whale-onboard-focus]').forEach(b=>b.addEventListener('click',()=>{closeModal();go([b.dataset.whaleOnboardFocus]);}));
    box.querySelectorAll('[data-whale-onboard-go]').forEach(a=>a.addEventListener('click',()=>closeModal()));
+   box.querySelectorAll('[data-whale-onboard-run]').forEach(b=>b.addEventListener('click',()=>{closeModal();runAction(b.dataset.whaleOnboardRun);}));
    const input=box.querySelector('#whale-key-input'),save=box.querySelector('#whale-key-save'),status=box.querySelector('#whale-key-status');
    const submit=async()=>{const key=input.value.trim();if(!key){status.textContent='先粘贴 key。';return;}save.disabled=true;status.textContent='正在向 DeepSeek 校验…';
     try{const result=await api('/api/whale/secret',{deepseekKey:key});input.value='';status.textContent='已保存。'+(result.balances?.[0]?`当前余额 ${moneySign(result.balances[0].currency)}${result.balances[0].total}`:'');pageState.balance=result;paintBalance();const next=await api('/api/whale/env');pageState.env=next;openOnboarding(next,{startAfter});}
@@ -745,7 +748,7 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
     const id=rootEl.dataset.node,n=roots().find(x=>x.id===id);const items=[{label:'重命名',run:()=>renameNode(id,n?.label)}];
     if(id.startsWith('folder:'))items.push({label:'解散文件夹',run:()=>dissolveFolder(id)});
     else if(id.startsWith('plugin:'))items.push({label:'卸载插件',danger:true,run:()=>removeRoot(id)});
-    else items.push({label:'移出地图',run:()=>removeRoot(id)});
+    else{const ck={voice:'voice',moments:'moments',publish:'video'}[id];if(ck){const on=pageState.overview.components?.[ck]!==false;items.push({label:on?'一键启动时不启动':'加入一键启动',run:()=>toggleComponent(ck,!on)});}items.push({label:'移出地图',run:()=>removeRoot(id)});}
     showMenu(event.clientX,event.clientY,items);return;
    }
    if(subEl&&pageState.path.length===1&&pageState.path[0].startsWith('folder:')){
@@ -940,6 +943,10 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
   const prompt=pageState.video.prompt.trim();if(prompt.length<4){toast('先写清楚这条视频要讲什么。');return;}
   if(dry){await api('/api/whale/video-queue',{prompt,images:pageState.video.images,publish:false,dry:true});runAction('whale-video-dry');return;}
   confirmAction(pageState.video.publish?'生成并发布视频':'生成视频','会调用 DeepSeek 写文案、鲸鲸配音、火山引擎生成 '+(pageState.video.images.length||2)+' 段画面（按量付费），'+(pageState.video.publish?'合成后直接上传到 B 站小号。':'合成后只保存文件，不上传。')+'整个过程大约 5–15 分钟。',pageState.video.publish?'生成并发布':'只生成',async()=>{try{await api('/api/whale/video-queue',{prompt,images:pageState.video.images,publish:pageState.video.publish});runAction('whale-video-make');}catch(error){toast(error.message);}});
+ }
+ async function toggleComponent(key,on){
+  try{const cfg=await api('/api/whale/config?name=components');await api('/api/whale/config',{name:'components',revision:cfg.revision,values:{[key]:on}});delete pageState.configs.components;pageState.overview=await api('/api/whale/overview');await renderPage();toast(on?'已加入一键启动':'一键启动时不再启动它（DSH 里跑着的部分下次重开 DSH 后停）');}
+  catch(error){toast(error.message);}
  }
  async function openLog(file){
   const log=await api('/api/whale/log?file='+encodeURIComponent(file));

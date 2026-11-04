@@ -1,0 +1,18 @@
+{
+  "name": "dsh-whale-voice",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "description": "鲸鲸：肥鱼可爱音色语音条、现做配字表情包、本群视频口味本、群管理、朋友圈、接语音电话。",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

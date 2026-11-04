@@ -17,6 +17,8 @@ const BILI_PYTHON = path.join(DUTY_HOME, '.venv', 'Scripts', 'python.exe');
 const VOICE_PORT = 7865, FEIYU_PORT = 7866;
 const DSH_PROFILE = path.join(os.homedir(), '.dsh', 'profiles', 'desktop');
 const DSH_CLI = path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd');
+const COMPONENT_DEFAULTS = { voice: true, call: true, moments: true, bili_autoreply: false, video: false };
+const COMPONENT_LABELS = { voice: '语音服务', call: '来电接听', moments: '朋友圈', bili_autoreply: 'B站自动回复', video: 'B站发视频' };
 const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file + '.tmp', JSON.stringify(value, null, 1)); fs.renameSync(file + '.tmp', file); };
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
@@ -81,12 +83,23 @@ const SCHEMAS = {
     ['max_per_day', 'int', '每天最多发布', '', 0, 10],
     ['tid', 'int', 'B站分区 ID', '21 = 日常，138 = 搞笑，171 = 电子竞技，230 = 软件应用。', 1, 999],
   ] },
-  moments: { file: 'config/whale-moments.json', title: '朋友圈', fields: [
+  moments: { file: 'config/whale-moments.json', title: '朋友圈', defaults: { enabled: true, visibility: 'all', max_per_day: 3, min_gap_minutes: 180, after_sing: true, spontaneous: true, spontaneous_per_day: 1, active_hours: ['10:00', '22:30'] }, fields: [
     ['enabled', 'bool', '允许发朋友圈', ''],
     ['visibility', 'choice:all,private', '可见范围', 'private 只有她自己能看到，用来测试。'],
     ['max_per_day', 'int', '每天最多发', '', 0, 20],
     ['min_gap_minutes', 'int', '两条间隔分钟', '', 0, 1440],
     ['after_sing', 'bool', '唱完歌顺便发一条', '把唱歌片段做成朋友圈视频。'],
+    ['spontaneous', 'bool', '自己想发就发', '不用谁要求：像真人一样时不时发生活日常、小感悟，或分享最近看到的好东西（B站视频等）。'],
+    ['spontaneous_per_day', 'int', '每天主动发几条', '时间在下面的时段里随机，和其他朋友圈共用每天上限。', 0, 5],
+    ['active_hours.0', 'time', '主动发的时段开始', ''],
+    ['active_hours.1', 'time', '主动发的时段结束', ''],
+  ] },
+  components: { file: 'config/whale-components.json', title: '一键启动组件', defaults: COMPONENT_DEFAULTS, fields: [
+    ['voice', 'bool', '语音服务', '发语音条和唱歌要用；关掉后鲸鲸只打字。'],
+    ['call', 'bool', '来电接听', '机器人的微信来电话时自动接听（需要语音服务）。'],
+    ['moments', 'bool', '朋友圈', '允许鲸鲸发朋友圈，细节在「朋友圈设置」里。'],
+    ['bili_autoreply', 'bool', 'B站自动回复', '按「B站评论设置」里勾选的类型自动回复。'],
+    ['video', 'bool', 'B站发视频', '允许生成并发布视频（需要火山引擎 Key）。'],
   ] },
   admin: { file: 'config/whale-admin.json', title: '群管理', fields: [
     ['max_kicks_per_day', 'int', '每天最多踢人', '', 0, 20],
@@ -113,6 +126,8 @@ const getPath = (object, route) => route.split('.').reduce((value, key) => value
 function setPath(object, route, value) { const keys = route.split('.'); const last = keys.pop(); let target = object; for (const key of keys) target = target[key] ??= {}; target[last] = value; }
 
 export function createWhaleCenter({ root, backup, getStatus }) {
+  // tell the DSH plugins (dsh-whale-voice) where this client's workspace is, so nothing is tied to one user folder
+  try { writeJson(path.join(os.homedir(), '.dsh', 'whale-workspace.json'), { workspace: root, at: Date.now() }); } catch {}
   const whale = file => path.join(WHALE_HOME, file);
   const token = () => { try { return fs.readFileSync(whale('daemon-token.txt'), 'utf8').trim(); } catch { return ''; } };
   let processCache = { at: 0, rows: [] };
@@ -248,8 +263,18 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     const chats = (config.wechat?.whitelist?.groups?.length ?? 0) + (config.wechat?.whitelist?.private?.length ?? 0);
     const readerOk = !!reader.dbPath && !!reader.myWxid && !!reader.decryptKey;
     const gh = onPath('gh'), voice = fs.existsSync(path.join(WHALE_HOME, 'asr-venv')) && fs.existsSync(path.join(WHALE_HOME, 'feiyu')), bili = fs.existsSync(BILI_PYTHON);
+    const dshPatch = (() => { try { return fs.readFileSync(path.join(DSH_PROFILE, 'cordis.patch.yml'), 'utf8'); } catch { return ''; } })();
+    const dshDone = /id:\s*ui-settings-account[\s\S]{0,400}?step:\s*done/.test(dshPatch);
+    const profilePkg = optionalJson(path.join(DSH_PROFILE, 'package.json'));
+    const registered = name => !!profilePkg.dependencies?.[name] && (profilePkg.dsh?.profile?.bundles ?? []).includes(name);
+    const bridgeDir = path.join(root, 'packages', 'dsh-social-bridge-plugin');
+    const voicePlugin = fs.existsSync(path.join(WHALE_HOME, 'dsh-whale-voice', 'index.js'));
+    const pluginsOk = registered('dsh-social-bridge-plugin') && (!voicePlugin || registered('dsh-whale-voice'));
+    const pathSaved = has(config.runtime?.dshDesktop);
     const checks = [
-      { id: 'dsh', required: true, label: 'DeepSeek Harness（DSH）', ok: has(dshExe), detail: has(dshExe) ? '已安装' : '没找到 DSH 程序。鲸鲸靠它调用模型，先装它', fix: { link: 'https://www.deepseek.com/harness/', text: '下载安装 DSH' } },
+      { id: 'dsh', required: true, label: 'DeepSeek Harness（DSH）', ok: has(dshExe), detail: has(dshExe) ? (pathSaved ? '已安装' : '已安装；点「装进 DSH」时会一起记下它的位置') : '没找到 DSH 程序。鲸鲸靠它调用模型：下载安装后再点「重新检查」', fix: has(dshExe) ? null : { link: 'https://www.deepseek.com/harness/', text: '下载安装 DSH' } },
+      { id: 'dshAccount', required: true, label: 'DSH 首次设置（登录）', ok: dshDone, detail: dshDone ? '已完成' : '打开 DSH，按它的向导登录 DeepSeek 账号或填入 API Key（和下面那个 Key 是同一个），走到聊天界面就算完成', fix: has(dshExe) ? { action: 'dsh-open', text: '打开 DSH' } : null },
+      { id: 'dshPlugin', required: true, label: 'DSH 里的微信插件', ok: pluginsOk, detail: pluginsOk ? '已登记' + (voicePlugin ? '（含语音组件）' : '') : fs.existsSync(bridgeDir) ? '鲸鲸靠这个插件在 DSH 和微信之间传话；点一下自动装进 DSH 并重开它' + (voicePlugin ? '，语音组件一起装' : '') : '安装包不完整，缺少 packages/dsh-social-bridge-plugin', fix: has(dshExe) && fs.existsSync(DSH_CLI) && dshDone && fs.existsSync(bridgeDir) ? { whaleAction: 'whale-dsh-setup', text: '装进 DSH' } : null },
       { id: 'dshCli', required: false, label: 'DSH 命令行', ok: fs.existsSync(DSH_CLI), detail: fs.existsSync(DSH_CLI) ? '可以从搜索栏安装插件' : '从搜索栏装插件要用到，它随 DSH 一起安装' },
       { id: 'python', required: true, label: '内置 Python 运行时', ok: has(config.runtime?.python), detail: has(config.runtime?.python) ? '完整' : '安装包不完整，请重新安装（会保留数据）' },
       { id: 'wechat', required: true, label: '机器人的微信客户端', ok: wechat, detail: wechat ? '已就位' : '缺少匹配版本的微信客户端（4.1.10.27）', fix: { action: 'setup', text: '验证内置环境' } },
@@ -260,7 +285,20 @@ export function createWhaleCenter({ root, backup, getStatus }) {
       { id: 'voice', required: false, label: '语音组件', ok: voice, detail: voice ? '已就位' : '唱歌与语音条需要 WhaleVoice 组件，没有也能聊天' },
       { id: 'bili', required: false, label: 'B站组件', ok: bili, detail: bili ? '已就位' : '刷B站与评论需要 dsh-bili-scroll 的运行环境' },
     ];
-    return { checks, ready: checks.every(c => c.ok || !c.required), missing: checks.filter(c => !c.ok).map(c => c.id) };
+    return { checks, ready: checks.every(c => c.ok || !c.required), missing: checks.filter(c => !c.ok).map(c => c.id), components: componentsOn(), componentLabels: COMPONENT_LABELS };
+  }
+  const componentsOn = () => ({ ...COMPONENT_DEFAULTS, ...optionalJson(path.join(root, 'config', 'whale-components.json')) });
+  // 一键启动 on a machine that has DSH but never told the client where: record the default install path
+  function ensureDshPath() {
+    const file = path.join(root, 'config', 'wechatagent.json');
+    const config = optionalJson(file);
+    if (typeof config.runtime?.dshDesktop === 'string' && config.runtime.dshDesktop && fs.existsSync(config.runtime.dshDesktop)) return config.runtime.dshDesktop;
+    const candidate = path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'DeepSeek Harness', 'DeepSeek Harness.exe');
+    if (!fs.existsSync(candidate)) throw fault('没找到 DSH 程序，先安装 DSH。');
+    config.runtime = { ...config.runtime, dshDesktop: candidate };
+    backup(file);
+    fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n');
+    return candidate;
   }
   // the search bar's chat: DeepSeek with three read-only tools (registry search, GitHub search, repo scan)
   const REGISTRY_URL = 'https://dsh.works/awesome-dsh-plugins/plugins.json';
@@ -336,7 +374,9 @@ export function createWhaleCenter({ root, backup, getStatus }) {
   const ID_OK = id => /^[\w:.@/-]+$/.test(id) && id.length <= 120;
   const cleanIds = list => [...new Set((Array.isArray(list) ? list : []).map(String).filter(ID_OK))].slice(0, 300);
   const cleanName = name => String(name ?? '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 24);
+  const DEFAULT_HIDDEN = ['publish', 'scout'];
   function mapRead() {
+    if (!fs.existsSync(MAP_FILE)) return { hidden: [...DEFAULT_HIDDEN], labels: {}, order: [], folders: [] };
     const saved = optionalJson(MAP_FILE, {});
     return { hidden: cleanIds(saved.hidden), labels: Object.fromEntries(Object.entries(saved.labels ?? {}).filter(([id, name]) => ID_OK(id) && cleanName(name)).map(([id, name]) => [id, cleanName(name)])),
       order: cleanIds(saved.order), folders: (Array.isArray(saved.folders) ? saved.folders : []).filter(f => f && /^folder:[\w-]+$/.test(String(f.id))).slice(0, 40).map(f => ({ id: String(f.id), name: cleanName(f.name) || '文件夹', items: cleanIds(f.items) })) };
@@ -346,6 +386,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     const prompt = String(body.prompt ?? '').trim().slice(0, 1000);
     if (prompt.length < 4) throw fault('先写清楚这条视频要讲什么。');
     const images = [...new Set((Array.isArray(body.images) ? body.images : []).map(String))].filter(p => /\.(png|jpe?g|webp|bmp)$/i.test(p) && path.isAbsolute(p) && fs.existsSync(p)).slice(0, 6);
+    if (!body.dry && !componentsOn().video) throw fault('「一键启动组件」里关着 B站发视频。');
     if (!body.dry && !secrets().volcengineKey) throw fault('先填火山引擎 API Key。');
     if (!secrets().deepseekKey) throw fault('先填 DeepSeek API Key（写文案要用）。');
     const pending = { prompt, images, publish: body.publish !== false && !body.dry, dry: !!body.dry, title: String(body.title ?? '').trim().slice(0, 80), queuedAt: Date.now() };
@@ -357,7 +398,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
   function autoReplyTick() {
     try {
       const a = optionalJson(path.join(root, 'config/whale-bili.json')).auto_reply ?? {};
-      if (!(a.replies || a.at || a.dm) || autoReplyBusy) return;
+      if (!(a.replies || a.at || a.dm) || autoReplyBusy || !componentsOn().bili_autoreply) return;
       if (!fs.existsSync(BILI_PYTHON) || !fs.existsSync(whale('bili_autoreply.py'))) return;
       const every = Math.max(2, Number(a.interval_minutes) || 10) * 60000;
       if (Date.now() - autoReplyLast < every) return;
@@ -418,6 +459,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
       updatedAt: Date.now(),
       plugins: plugins(dsh.length > 0),
       map: mapRead(),
+      components: componentsOn(),
       wechat: {
         bot: { running: botWeChat.length > 0, pid: botWeChat[0]?.ProcessId ?? null },
         other: otherWeChat.length,
@@ -440,7 +482,8 @@ export function createWhaleCenter({ root, backup, getStatus }) {
       group: {
         kick: Object.values(adminConfig.chats ?? {}).some(chat => chat.kick === true), kickLimit: adminConfig.max_kicks_per_day ?? 0, protect: adminConfig.protect_affinity ?? 0,
         members: members.map(item => ({ name: item.name, score: item.score })).sort((a, b) => b.score - a.score),
-        moments: { enabled: momentsConfig.enabled === true, today: sinceMidnight(moments.map(item => item.at)), limit: momentsConfig.max_per_day ?? 0, visibility: momentsConfig.visibility ?? 'all', recent: moments.slice(-3).reverse().map(item => ({ at: item.at, text: String(item.text ?? '').slice(0, 80) })) },
+        moments: (() => { const plan = optionalJson(whale('state/moments.json'), {}).plan ?? {}; const planned = plan.day === today(); const nextSlot = planned ? (() => { const m = (plan.slots ?? []).find(s => !(plan.done ?? []).includes(s)); if (m === undefined) return null; const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() + m * 60000; })() : null;
+          return { enabled: momentsConfig.enabled === true && componentsOn().moments, today: sinceMidnight(moments.map(item => item.at)), limit: momentsConfig.max_per_day ?? 0, visibility: momentsConfig.visibility ?? 'all', spontaneous: momentsConfig.spontaneous === true, spontaneousPerDay: momentsConfig.spontaneous_per_day ?? 0, nextSlot, planned, recent: moments.slice(-3).reverse().map(item => ({ at: item.at, kind: item.kind ?? '', text: String(item.text ?? '').slice(0, 80) })) }; })(),
         images: { today: Object.values(images).reduce((sum, stamps) => sum + sinceMidnight(stamps), 0), stickersMade },
       },
       bili: {
@@ -448,9 +491,9 @@ export function createWhaleCenter({ root, backup, getStatus }) {
         duty: { perDay: dutyConfig.perDay ?? 0, peakValley: dutyConfig.peakValley === true, pickedToday: dutyState.day === today() ? dutyState.picked ?? 0 : 0 },
         comment: { enabled: biliConfig.comment === true, today: sinceMidnight(comments.map(item => item.at)), limit: biliConfig.max_comments_per_day ?? 0, recent: comments.slice(-3).reverse().map(item => ({ at: item.at, bvid: item.bvid, text: String(item.text ?? '').slice(0, 80) })) },
         scout: { latest: reports.at(-1)?.slice(0, 10) ?? null, scheduled: fs.existsSync(SCOUT_TASK), available: fs.existsSync(whale('scout/scout.py')) && fs.existsSync(BILI_PYTHON) },
-        autoReply: (() => { const s = optionalJson(whale('state/bili-autoreply.json'), {}); const a = biliConfig.auto_reply ?? {}; return { on: !!(a.replies || a.at || a.dm), modes: { replies: !!a.replies, at: !!a.at, dm: !!a.dm }, interval: a.interval_minutes ?? 10, limit: a.max_per_day ?? 20,
+        autoReply: (() => { const s = optionalJson(whale('state/bili-autoreply.json'), {}); const a = biliConfig.auto_reply ?? {}; return { on: !!(a.replies || a.at || a.dm) && componentsOn().bili_autoreply, modes: { replies: !!a.replies, at: !!a.at, dm: !!a.dm }, interval: a.interval_minutes ?? 10, limit: a.max_per_day ?? 20,
           today: (s.sent ?? []).filter(x => x.day === today()).length, lastRun: s.lastRun ? s.lastRun * 1000 : null, lastResult: s.lastResult ?? null, recent: (s.sent ?? []).slice(-3).reverse().map(x => ({ at: x.at * 1000, kind: x.kind, who: x.who, text: x.text, bvid: x.bvid ?? null, dry: !!x.dry })), available: fs.existsSync(whale('bili_autoreply.py')) && fs.existsSync(BILI_PYTHON) }; })(),
-        video: (() => { const vc = optionalJson(path.join(root, 'config/whale-video.json')); const list = optionalJson(whale('state/bili-videos.json'), { videos: [] }).videos ?? []; return { enabled: vc.enabled !== false, model: vc.model ?? '', limit: vc.max_per_day ?? 2, today: list.filter(v => v.day === today() && v.status === 'published').length,
+        video: (() => { const vc = optionalJson(path.join(root, 'config/whale-video.json')); const list = optionalJson(whale('state/bili-videos.json'), { videos: [] }).videos ?? []; return { enabled: vc.enabled !== false && componentsOn().video, model: vc.model ?? '', limit: vc.max_per_day ?? 2, today: list.filter(v => v.day === today() && v.status === 'published').length,
           recent: list.slice(-4).reverse().map(v => ({ id: v.id, at: v.at * 1000, title: v.title ?? '', status: v.status, bvid: v.bvid ?? null, error: v.error ?? '', seconds: v.seconds ?? null, file: v.file ?? '', dry: !!v.dry })), keyConfigured: !!secrets().volcengineKey, available: fs.existsSync(whale('bili_video.py')) && fs.existsSync(BILI_PYTHON), voiceReady: voice?.ok === true }; })(),
       },
     };
@@ -466,7 +509,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
   function configRead(name) {
     if (!SCHEMAS[name]) throw fault('没有这个设置。', 404);
     const file = path.join(root, SCHEMAS[name].file);
-    const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
+    const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : JSON.stringify(SCHEMAS[name].defaults ?? {});
     const config = JSON.parse(raw.replace(/^﻿/, ''));
     const fields = expandFields(name, config).map(field => ({ ...field, value: getPath(config, field.path) ?? (field.type === 'bool' ? false : '') }));
     return { name, title: SCHEMAS[name].title, revision: hash(raw), fields };
@@ -477,7 +520,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     if (!SCHEMAS[name]) throw fault('没有这个设置。', 404);
     if (!values || typeof values !== 'object') throw fault('表单内容无效。');
     const file = path.join(root, SCHEMAS[name].file);
-    const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
+    const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : JSON.stringify(SCHEMAS[name].defaults ?? {});
     if (revision !== hash(raw)) throw fault('这份设置刚被别的程序改过，请刷新后再保存。', 409);
     const config = JSON.parse(raw.replace(/^﻿/, ''));
     const allowed = new Map(expandFields(name, config).map(field => [field.path, field]));
@@ -525,6 +568,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     if (action === 'whale-call-restart') return ps('whale-component.ps1', 'call');
     if (action === 'whale-scout') return { exe: BILI_PYTHON, args: ['-X', 'utf8', whale('scout/scout.py')] };
     if (action === 'whale-plugin-apply') return ps('whale-plugin.ps1');
+    if (action === 'whale-dsh-setup') { ensureDshPath(); return ps('whale-dsh-setup.ps1'); }
     if (action === 'whale-video-make') return { exe: BILI_PYTHON, args: ['-X', 'utf8', whale('bili_video.py'), PENDING_VIDEO] };
     if (action === 'whale-video-dry') return { exe: BILI_PYTHON, args: ['-X', 'utf8', whale('bili_video.py'), PENDING_VIDEO, '--dry-run'] };
     if (action === 'whale-autoreply-run') return { exe: BILI_PYTHON, args: ['-X', 'utf8', whale('bili_autoreply.py'), '--once'] };
