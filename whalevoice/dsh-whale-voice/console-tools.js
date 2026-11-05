@@ -37,7 +37,46 @@ export function startConsoleService(ctx) {
   const loadLlm = async () => (llmModule ??= await import(pathToFileURL(BRIDGE + '/node_modules/@deepseek-ai/dsh-llm/lib/index.js').href));
   const state = readJson(STATE, {});
   let pending = null, last = null, starting = null;
-  const view = turn => turn ? {id: turn.id, sessionId: turn.sid, done: turn.done, stage: turn.stage, tools: turn.tools.slice(-6), steps: turn.tools.length, startedAt: turn.startedAt, finishedAt: turn.finishedAt ?? null, text: turn.done ? turn.output?.text ?? '' : '', error: turn.done ? turn.output?.error ?? null : null, detail: turn.done ? turn.output?.detail ?? null : null} : null;
+  // The progress trace mirrors what DSH shows while it works: reasoning deltas, interim text, tool calls and results.
+  const TRACE_MAX = 60, REASON_MAX = 6000, TEXT_MAX = 3000, ARG_MAX = 220, OUT_MAX = 240;
+  const tail = (s, n) => s.length > n ? '…' + s.slice(-n) : s;
+  const textOf = (value, limit = OUT_MAX, acc = []) => {  // string leaves of a tool result message, in order, bounded
+    if (acc.join('').length >= limit) return acc;
+    if (typeof value === 'string') acc.push(value);
+    else if (Array.isArray(value)) for (const v of value) textOf(v, limit, acc);
+    else if (value && typeof value === 'object') for (const k of ['text', 'output', 'stdout', 'content', 'result', 'message', 'error']) if (value[k] !== undefined) textOf(value[k], limit, acc);
+    return acc;
+  };
+  const argSummary = (name, args) => {
+    try {
+      let a = args;
+      if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return clean(a, ARG_MAX); } }
+      if (!a || typeof a !== 'object') return '';
+      const pick = a.path ?? a.file ?? a.command ?? a.cmd ?? a.pattern ?? a.query ?? a.url ?? a.glob ?? a.target;
+      return clean(typeof pick === 'string' ? pick : JSON.stringify(a), ARG_MAX);
+    } catch { return ''; }
+  };
+  const view = turn => turn ? {id: turn.id, sessionId: turn.sid, done: turn.done, stage: turn.stage, tools: turn.tools.slice(-6), steps: turn.tools.length, startedAt: turn.startedAt, finishedAt: turn.finishedAt ?? null,
+    text: turn.done ? turn.output?.text ?? '' : '', error: turn.done ? turn.output?.error ?? null : null, detail: turn.done ? turn.output?.detail ?? null : null,
+    thinking: turn.live.reasoning ? tail(turn.live.reasoning, 1600) : '', partial: turn.live.text ? tail(turn.live.text, 1200) : '',
+    trace: turn.trace.slice(-TRACE_MAX).map(item => item.kind === 'tool' ? {kind: 'tool', name: item.name, args: item.args, done: item.done, ok: item.ok, out: item.out} : {kind: item.kind, text: tail(item.text, item.kind === 'reasoning' ? 1200 : 800)})} : null;
+  // live assistant stream: frames come per attempt; each attempt's reasoning and text are separate trace items
+  const disposeStream = ctx.on('agent/assistant-stream', ({agent, frame}) => {
+    try {
+      if (!pending || String(agent?.session?.id ?? '') !== pending.sid) return;
+      const chunk = frame?.chunk; if (!chunk) return;
+      const live = pending.live;
+      if (frame.attemptId !== undefined && frame.attemptId !== live.attemptId) { live.attemptId = frame.attemptId; live.reasoning = ''; live.text = ''; live.reasonItem = null; live.textItem = null; }
+      if (chunk.type === 'reasoning-delta' && chunk.text) {
+        if (!live.reasonItem) { live.reasonItem = {kind: 'reasoning', text: ''}; pending.trace.push(live.reasonItem); pending.stage = '正在思考'; }
+        live.reasonItem.text = tail(live.reasonItem.text + chunk.text, REASON_MAX); live.reasoning = live.reasonItem.text;
+      } else if (chunk.type === 'text-delta' && chunk.text) {
+        if (!live.textItem) { live.textItem = {kind: 'text', text: ''}; pending.trace.push(live.textItem); pending.stage = '正在回复'; }
+        live.textItem.text = tail(live.textItem.text + chunk.text, TEXT_MAX); live.text = live.textItem.text;
+      } else if (chunk.type === 'tool-call-delta' && chunk.name) pending.stage = '准备调用 ' + clean(chunk.name, 60);
+      if (pending.trace.length > TRACE_MAX * 2) pending.trace.splice(0, pending.trace.length - TRACE_MAX);
+    } catch (error) { log('stream frame skipped: ' + (error?.message ?? error)); }
+  }, {global: true});
 
   async function agentFor() {
     if (starting) return starting;
@@ -85,8 +124,13 @@ export function startConsoleService(ctx) {
   const disposeEvents = ctx.on('session/event', (session, event) => {
     if (!pending || String(session.id) !== pending.sid) return;
     if (event.type === 'turn/start' && pending.turn === undefined) pending.turn = event.data.turn;
-    if (event.type === 'tool/call') { const name = clean(event.data.name ?? event.data.call?.name ?? 'tool', 60); pending.tools.push(name); pending.stage = '正在执行 ' + name; }
-    if (event.type === 'tool/result') pending.stage = '工具已返回，继续思考';
+    if (event.type === 'tool/call') { const name = clean(event.data.name ?? event.data.call?.name ?? 'tool', 60); pending.tools.push(name); pending.stage = '正在执行 ' + name; pending.trace.push({kind: 'tool', callId: event.data.callId ?? null, name, args: argSummary(name, event.data.arguments ?? event.data.call?.arguments), done: false, ok: null, out: ''}); pending.live.reasonItem = null; pending.live.textItem = null; }
+    if (event.type === 'tool/result') {
+      pending.stage = '工具已返回，继续思考';
+      const callId = event.data.message?.toolCallId ?? event.data.message?.source?.callId ?? event.data.callId ?? null;
+      const item = [...pending.trace].reverse().find(x => x.kind === 'tool' && !x.done && (callId === null || x.callId === null || x.callId === callId));
+      if (item) { item.done = true; item.ok = !event.data.error; item.out = clean(textOf(event.data.error ?? event.data.message).join(' '), OUT_MAX); }
+    }
     if (event.type === 'assistant/message' && event.data.turn === pending.turn) { const text = assistantReplyText(event.data.message); if (text) pending.text = text; }
     if (event.type === 'turn/end' && event.data.turn === pending.turn) {
       const reason = event.data.reason?.kind, failure = event.data.reason?.error;
@@ -99,7 +143,7 @@ export function startConsoleService(ctx) {
     const {sid, agent} = await agentFor();
     if (agent.status === 'running') throw Object.assign(Error('CONSOLE_BUSY'), {status: 409});
     const llm = await loadLlm();
-    const turn = {id: 'c' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), sid, agent, text: '', tools: [], stage: '正在思考', startedAt: Date.now(), done: false, turn: undefined};
+    const turn = {id: 'c' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), sid, agent, text: '', tools: [], trace: [], live: {attemptId: undefined, reasoning: '', text: '', reasonItem: null, textItem: null}, stage: '正在思考', startedAt: Date.now(), done: false, turn: undefined};
     pending = turn;
     turn.timer = setTimeout(() => { try { agent.cancel({kind: 'user'}); } catch {} finish({error: 'agent_timeout'}); }, TURN_TIMEOUT_MS);
     try { agent.followup(llm.createUserMessage({content: [{type: 'text', text: message}], source: {kind: 'whale-console', form: 'relay'}})); }
@@ -133,5 +177,5 @@ export function startConsoleService(ctx) {
   });
   server.on('error', error => log('console server error: ' + error.message));
   server.listen(PORT, '127.0.0.1', () => log('console service on 127.0.0.1:' + PORT));
-  return () => { disposeEvents?.(); if (pending) cancel(); server.close(); };
+  return () => { disposeEvents?.(); disposeStream?.(); if (pending) cancel(); server.close(); };
 }

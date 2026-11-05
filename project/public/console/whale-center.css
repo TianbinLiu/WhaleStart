@@ -502,3 +502,25 @@ body.whale-only .loading-state::after{content:"";position:absolute;width:190px;h
 .wc-status{font-size:11px;color:var(--muted);padding:0 4px;min-height:14px}
 body.whale-chat-open .whale-mascot,body.whale-chat-open .whale-tray{opacity:0!important;pointer-events:none!important;transition:opacity .2s}
 @media(max-width:560px){.wc-pet{width:110px;height:110px}.wc-msg{max-width:96%}}
+
+/* ===== 对话模式: DSH 的思考、工具调用与中间输出实时同步 ===== */
+.wc-msg.is-thinking{display:block;max-width:92%;color:var(--text)}
+.wc-think-head{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px}
+.wc-think-time{font-family:var(--mono);font-size:10.5px;opacity:.7}
+.wc-think-head .whale-chip{margin-left:auto}
+.wc-trace-live{margin-top:8px;max-height:34vh;overflow:auto;display:flex;flex-direction:column;gap:4px;padding-right:4px;scrollbar-width:thin}
+.wc-trace{margin-top:8px;font-size:12px}
+.wc-trace summary{cursor:pointer;color:var(--muted);font-size:11.5px;user-select:none}
+.wc-trace[open] summary{margin-bottom:6px}
+.wc-trace>.wc-tr{margin-top:4px}
+.wc-tr{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;padding:6px 8px;border-radius:10px;font-size:12px;line-height:1.5;background:color-mix(in srgb,var(--surface-2) 70%,transparent);border:1px solid color-mix(in srgb,var(--border) 70%,transparent)}
+.wc-tr-ico{flex:none;width:16px;text-align:center;color:var(--muted);font-size:11px}
+.wc-tr-ico .whale-spin{width:11px;height:11px}
+.wc-tr-tool code{font-family:var(--mono);font-size:11.5px;color:var(--accent)}
+.wc-tr-tool.is-ok .wc-tr-ico{color:var(--ok,#2e8b57)}.wc-tr-tool.is-bad .wc-tr-ico{color:var(--danger,#c0392b)}
+.wc-tr-args{font-family:var(--mono);font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70%}
+.wc-tr-out{flex-basis:100%;font-family:var(--mono);font-size:10.5px;color:var(--muted);white-space:pre-wrap;word-break:break-all;max-height:3.2em;overflow:hidden;opacity:.85}
+.wc-tr-think{background:transparent;border-style:dashed}
+.wc-tr-think .wc-tr-text{flex:1;min-width:0;color:var(--muted);font-style:italic;white-space:pre-wrap;word-break:break-word;max-height:9em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical}
+.wc-trace-live .wc-tr-think:last-child .wc-tr-text{-webkit-line-clamp:unset;max-height:14em;overflow:auto;display:block}
+.wc-tr-say .wc-tr-text{flex:1;min-width:0;white-space:pre-wrap;word-break:break-word}

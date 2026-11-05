@@ -228,8 +228,18 @@ export async function spontaneousOnce({llmText, dry = false, kind = null} = {}) 
   return {...draft, result};
 }
 
+// the bot's WeChat must be logged in with the reader up, or the Moments UI automation has nothing to drive
+async function wechatReady() {
+  try {
+    const io = readJson(path.join(WECHATAGENT, 'state/wechat-io-config.json'), {});
+    if (!io.reader_base_url || !io.reader_token) return false;
+    const response = await fetch(io.reader_base_url.replace(/\/$/, '') + '/api/v1/sessions?limit=1', {headers: {Authorization: 'Bearer ' + io.reader_token}, redirect: 'error', signal: AbortSignal.timeout(4000)});
+    return response.ok;
+  } catch { return false; }
+}
 export function startMomentsScheduler(ctx) {
   const llmText = dshLlmText(ctx);
+  const attempts = {};
   let running = false;
   const tick = async () => {
     if (running) return;
@@ -239,11 +249,17 @@ export function startMomentsScheduler(ctx) {
     const cal = californiaNow(Date.now());
     const due = plan.slots.find(s => !plan.done.includes(s) && cal.minutes >= s && cal.minutes - s < 90);
     if (due === undefined) return;
-    if (busy || quotaProblem()) { if (cal.minutes - due >= 85) markSlot(due); return; }  // give a blocked slot an hour and a half, then let it go
-    running = true;
-    markSlot(due);
-    try { log('spontaneous ' + JSON.stringify(await spontaneousOnce({llmText}))); }
-    catch (error) { log('spontaneous error ' + (error?.message ?? error)); }
+    // a slot stays open for 90 minutes: WeChat may be logged out or the UI busy when it first comes due
+    const giveUp = () => { if (cal.minutes - due >= 85) { markSlot(due); log('spontaneous slot ' + due + ' given up'); } };
+    if (busy || quotaProblem()) { giveUp(); return; }
+    if (attempts[due] && Date.now() - attempts[due] < 20 * 60000) return;  // at most one try every 20 minutes
+    if (!(await wechatReady())) { log('spontaneous slot ' + due + ' waiting: bot WeChat not ready'); giveUp(); return; }
+    running = true; attempts[due] = Date.now();
+    try {
+      const outcome = await spontaneousOnce({llmText});
+      log('spontaneous ' + JSON.stringify(outcome));
+      if (outcome.result?.ok) markSlot(due); else giveUp();
+    } catch (error) { log('spontaneous error ' + (error?.message ?? error)); giveUp(); }
     finally { running = false; }
   };
   const timer = setInterval(() => { tick().catch(error => log('spontaneous tick error ' + (error?.message ?? error))); }, 5 * 60000);
