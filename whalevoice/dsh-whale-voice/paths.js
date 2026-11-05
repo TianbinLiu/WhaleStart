@@ -29,6 +29,7 @@ export function personaFile() {
   return any ? path.join(roles, any) : null;
 }
 export const personaText = () => { const f = personaFile(); return f ? fs.readFileSync(f, 'utf8') : '你是鲸鲸，一个可爱、口语化的微信群小助手。'; };
+export const personaName = () => { const f = personaFile(); return f ? path.basename(f, '.md') : '鲸鲸'; };
 
 // which optional parts the client's 一键启动 brings up (config/whale-components.json, edited in the client)
 export const COMPONENT_DEFAULTS = {voice: true, call: true, moments: true, bili_autoreply: false, video: false};

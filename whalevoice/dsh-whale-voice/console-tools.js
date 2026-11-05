@@ -8,7 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-import {HOME, WECHATAGENT, BRIDGE} from './paths.js';
+import {HOME, WECHATAGENT, BRIDGE, personaText, personaName} from './paths.js';
 
 const PORT = 7869;
 const PRESET = 'whale-console';
@@ -88,7 +88,22 @@ export function startConsoleService(ctx) {
       let sid = state.sid;
       const live = sid && ctx.agents.get(sid);
       if (live) return {sid, agent: live};
-      const setup = async agentCtx => { const mounted = await ctx.agentPresets.mount(agentCtx, PRESET); if (mounted?.id !== PRESET) throw Error('CONSOLE_PRESET_MOUNT_FAILED'); };
+      // the client's bot persona rides along in every system prompt, read fresh each time so edits in the client apply on the next turn
+      const setup = async agentCtx => {
+        const mounted = await ctx.agentPresets.mount(agentCtx, PRESET);
+        if (mounted?.id !== PRESET) throw Error('CONSOLE_PRESET_MOUNT_FAILED');
+        agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+          const assembled = await next();
+          let persona = '', name = '鲸鲸';
+          try { persona = personaText(); name = personaName(); } catch (error) { log('persona read failed: ' + (error?.message ?? error)); }
+          if (!persona.trim()) return assembled;
+          const section = {name: 'whale-console-persona', text: `【机器人人格 · ${name}】下面是客户端里设置的机器人人格，和她在微信群里用的是同一份，客户端改了设置这里就会跟着变。你在客户端对话栏里依然是这个人格：说话方式照她的来；但做安装、排查、改设置这类任务时要准确、有条理，不要为了卖萌省掉关键信息。
+
+${persona.trim()}`};
+          const sections = (assembled?.sections ?? []).filter(item => item?.name !== section.name);
+          return {...assembled, sections: [...sections, section]};
+        });
+      };
       if (sid) {
         try { await ctx.agents.resume({resumeSessionId: sid, agentOptions: {provider, model}, setup}); }
         catch (error) { log('resume failed, starting a fresh session: ' + (error?.message ?? error)); sid = null; }
@@ -104,16 +119,22 @@ export function startConsoleService(ctx) {
       } catch (error) { log('workspace attach skipped: ' + (error?.message ?? error)); }
       const agent = ctx.agents.get(sid);
       if (!agent) throw Error('CONSOLE_AGENT_MISSING');
-      try {
-        const title = '鲸鲸启动！ 控制台', titles = ctx.get?.('sessionTitle');
-        const current = titles?.get?.(agent.session) ?? agent.session.snapshotEvents().filter(event => event.type === 'session/title').at(-1)?.data;
-        if (current?.title !== title) { if (titles?.rename) titles.rename(agent.session, title); else agent.session.append('session/title', {title, messageSeqs: [], source: {kind: 'user'}}); }
-      } catch (error) { log('title skipped: ' + (error?.message ?? error)); }
+      syncTitle(agent);
       return {sid, agent};
     })();
     try { return await starting; } finally { starting = null; }
   }
 
+  // the DSH sidebar shows which persona the console is wearing; renamed whenever the client's default persona changes
+  function syncTitle(agent) {
+    try {
+      let name = '鲸鲸'; try { name = personaName(); } catch {}
+      const title = `鲸鲸启动！ 控制台 · ${name}`.slice(0, 60), titles = ctx.get?.('sessionTitle');
+      const current = titles?.get?.(agent.session) ?? agent.session.snapshotEvents().filter(event => event.type === 'session/title').at(-1)?.data;
+      if (current?.title !== title) { if (titles?.rename) titles.rename(agent.session, title); else agent.session.append('session/title', {title, messageSeqs: [], source: {kind: 'user'}}); }
+    } catch (error) { log('title skipped: ' + (error?.message ?? error)); }
+  }
+  const personaDigest = () => { try { return crypto.createHash('sha256').update(personaName() + ' ' + personaText()).digest('hex'); } catch { return ''; } };
   const finish = output => {
     const turn = pending; if (!turn) return;
     clearTimeout(turn.timer);
@@ -143,10 +164,16 @@ export function startConsoleService(ctx) {
     const {sid, agent} = await agentFor();
     if (agent.status === 'running') throw Object.assign(Error('CONSOLE_BUSY'), {status: 409});
     const llm = await loadLlm();
+    // a changed persona gets a one-line notice ahead of the message, so the model switches voice instead of drifting
+    const digest = personaDigest();
+    let outgoing = message;
+    if (digest && state.personaDigest && digest !== state.personaDigest) { let name = '鲸鲸'; try { name = personaName(); } catch {} outgoing = `[客户端提示：机器人人格设置刚更新为「${name}」，系统提示里已经是新的人格，从这句开始按新人格说话。]
+` + message; syncTitle(agent); log('persona changed → ' + name); }
+    if (digest && digest !== state.personaDigest) { state.personaDigest = digest; writeJson(STATE, state); }
     const turn = {id: 'c' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), sid, agent, text: '', tools: [], trace: [], live: {attemptId: undefined, reasoning: '', text: '', reasonItem: null, textItem: null}, stage: '正在思考', startedAt: Date.now(), done: false, turn: undefined};
     pending = turn;
     turn.timer = setTimeout(() => { try { agent.cancel({kind: 'user'}); } catch {} finish({error: 'agent_timeout'}); }, TURN_TIMEOUT_MS);
-    try { agent.followup(llm.createUserMessage({content: [{type: 'text', text: message}], source: {kind: 'whale-console', form: 'relay'}})); }
+    try { agent.followup(llm.createUserMessage({content: [{type: 'text', text: outgoing}], source: {kind: 'whale-console', form: 'relay'}})); }
     catch (error) { finish({error: 'followup_failed', detail: clean(error?.message, 300)}); throw error; }
     log(`turn ${turn.id} started (${message.length} chars)`);
     return view(turn);
