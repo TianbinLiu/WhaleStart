@@ -1,0 +1,46 @@
+# 鲸鲸的语音: registers the whale_voice_send tool. WeChatAgent grants it per chat.
+- insert:
+    - id: dsh-whale-voice
+      name: dsh-whale-voice
+
+# 鲸鲸启动！ 的对话栏: a preset with DSH's own file / shell / job tools for the client's console session
+# (console-tools.js creates one session on it). Approvals stay in DSH.
+- insert:
+    - id: preset-whale-console
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: whale-console
+        name: 鲸鲸启动！ 控制台
+        description: 「鲸鲸启动！」客户端对话栏的本机助手：回答关于客户端和机器人的问题，按客户端说明文档安装组件、排查问题、改设置
+        order: 30
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                你是「鲸鲸启动！」客户端里的本机助手。主人在电脑上运行着一个微信群机器人「鲸鲸」（基于 DeepSeek Harness，简称 DSH），
+                你的消息来自客户端左下角的对话栏，回复会原样显示在客户端里。消息开头如果带有 [任务] 和「客户端说明」文件路径，
+                先用文件工具完整读那份说明，再按其中规划好的路径执行；没有任务标签时就正常回答。用简体中文，简短直接，像在客户端里对话。
+                对文件和命令的改动只在说明文档允许的范围内做；不打印任何密钥、token、微信 id；做完说明做了什么、哪些需要主人在客户端里点一下。
+              suffix: ''
+              includeRuntimeContext: true
+          - id: tool-shell
+            name: '@deepseek-ai/dsh-tool-pwsh'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'

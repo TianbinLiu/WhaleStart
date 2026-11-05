@@ -319,6 +319,19 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
    <div class="whale-mascot" id="whale-mascot"><button type="button" class="whale-pet" id="whale-pet" aria-label="小鲸鱼：显示余额与搜索栏"><img src="/whale-pet/DSniang1.png" alt=""><img class="whale-pet-rua" src="/whale-pet/rua.gif" alt="" hidden></button><div class="whale-mascot-side"><div class="whale-bubble" id="whale-bubble">${esc(mascotLine(centre))}</div></div></div>
    <div class="whale-tray" id="whale-tray"><div class="whale-finder" id="whale-finder"><div class="whale-finder-pop" id="whale-finder-pop" hidden></div><label class="whale-finder-box">${icon('search')}<input id="whale-find" type="search" placeholder="输入链接添加组件，或直接提问" autocomplete="off" spellcheck="false" aria-label="搜索组件或粘贴 GitHub 链接"><kbd>↵</kbd></label></div><div class="whale-balance" id="whale-balance" hidden></div></div>
    <p class="whale-map-hint" id="whale-map-hint">悬停预览 · 点击展开 · Esc 返回上一层 · 点小鲸鱼看余额和搜索（/）</p>
+   <div class="whale-chatmode" id="whale-chatmode" hidden>
+    <div class="wc-backdrop" id="wc-backdrop"></div>
+    <div class="wc-column" role="dialog" aria-label="对话栏">
+     <div class="wc-pet" aria-hidden="true"><img src="/whale-pet/DSniang1.png" alt=""></div>
+     <div class="wc-notice" id="wc-notice" hidden></div>
+     <div class="wc-log" id="wc-log"></div>
+     <div class="wc-box">
+      <div class="wc-tags" id="wc-tags"></div>
+      <div class="wc-input-row"><button type="button" class="wc-pill" id="wc-pill" hidden></button><textarea id="wc-input" rows="1" placeholder="输入链接添加组件，或直接提问" spellcheck="false"></textarea><button type="button" class="wc-send" id="wc-send" aria-label="发送">${icon('send')}</button></div>
+      <div class="wc-status" id="wc-status"></div>
+     </div>
+    </div>
+   </div>
    <button type="button" class="whale-feedback" id="whale-feedback" title="反馈问题或建议">${icon('chat')}<span>反馈</span></button>
    <div class="whale-legend" aria-hidden="true"><span><i class="dot online"></i>正常</span><span><i class="dot warning"></i>注意</span><span><i class="dot failed"></i>未运行</span><button type="button" class="whale-theme" data-layout-control="theme-button">${icon('moon')}主题</button></div>
   </div>`;
@@ -840,15 +853,12 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
    pageState.finder=blankFinder();if(finder)finder.value='';renderFinder();
    runAction('whale-plugin-apply');
   }
-  mapApi={removeRoot,queuePlugin,openOnboarding,refreshBalance};
+  mapApi={removeRoot,queuePlugin,openOnboarding,refreshBalance,setHidden};
   document.getElementById('whale-feedback')?.addEventListener('click',openFeedback);
+  bindChat();
   if(finder){
-   finder.addEventListener('input',renderFinder);finder.addEventListener('focus',renderFinder);
-   finder.addEventListener('blur',()=>setTimeout(renderFinder,160));
-   finder.addEventListener('keydown',event=>{
-    if(event.key==='Enter'){event.preventDefault();const v=finder.value.trim();if(!v)return;if(isRepoUrl(v)){scanRepo();return;}finder.value='';askWhale(v);return;}
-    if(event.key==='Escape'){finder.value='';pageState.finder=blankFinder();renderFinder();finder.blur();closeTray();}
-   });
+   finder.addEventListener('focus',()=>{const seed=finder.value;finder.value='';finder.blur();openChat(seed);});
+   finder.addEventListener('pointerdown',event=>{event.preventDefault();const seed=finder.value;finder.value='';openChat(seed);});
    pop.addEventListener('click',event=>{
     const b=event.target.closest('button');if(!b)return;
     if(b.dataset.finderRestore){setHidden(pageState.hidden.filter(id=>id!==b.dataset.finderRestore));return;}
@@ -1020,6 +1030,81 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
    const mailto=`mailto:${FEEDBACK_TO}?subject=${encodeURIComponent('[鲸鲸启动！ 反馈] '+subject)}&body=${encodeURIComponent(text.slice(0,1500))}`;
    say(`${esc(error.message)} <a href="${mailto}">用系统邮件发送 ↗</a>`,true);
   }
+ }
+ // ---------- 对话模式: the bar grows to the centre, the backdrop blurs white, the pet floats above; every message runs in the DSH session ----------
+ const CHAT_STORE='whale-chat';
+ const chatState=()=>{if(!pageState.chat){let saved={};try{saved=JSON.parse(localStorage.getItem(CHAT_STORE)||'{}');}catch{}pageState.chat={open:false,messages:Array.isArray(saved.messages)?saved.messages.slice(-60):[],turn:saved.turn??null,task:saved.task??null,health:null,poll:0,stage:'',tools:[]};}return pageState.chat;};
+ const chatSave=()=>{const c=chatState();try{localStorage.setItem(CHAT_STORE,JSON.stringify({messages:c.messages.slice(-60),turn:c.turn,task:c.task}));}catch{}};
+ const chatEl=id=>document.getElementById(id);
+ function openChat(seed=''){
+  const c=chatState();c.open=true;
+  const overlay=chatEl('whale-chatmode');if(!overlay)return;overlay.hidden=false;document.body.classList.add('whale-chat-open');
+  requestAnimationFrame(()=>overlay.classList.add('is-in'));
+  const input=chatEl('wc-input');if(seed&&input&&!input.value)input.value=seed;
+  renderChat();refreshChatHealth();setTimeout(()=>input?.focus(),80);
+  if(c.turn&&!c.poll)pollChat();
+ }
+ function closeChat(){
+  const c=chatState();c.open=false;const overlay=chatEl('whale-chatmode');if(!overlay)return;
+  overlay.classList.remove('is-in');document.body.classList.remove('whale-chat-open');setTimeout(()=>{if(!c.open)overlay.hidden=true;},220);
+ }
+ async function refreshChatHealth(){const c=chatState();try{c.health=await api('/api/whale/chat-health');}catch(error){c.health={ready:false,reason:error.message,tasks:[]};}renderChat();}
+ function renderChat(){
+  const c=chatState();if(!c.open)return;
+  const notice=chatEl('wc-notice'),log=chatEl('wc-log'),tags=chatEl('wc-tags'),pill=chatEl('wc-pill'),input=chatEl('wc-input'),status=chatEl('wc-status'),send=chatEl('wc-send');
+  const h=c.health;
+  if(h&&!h.ready){notice.hidden=false;notice.innerHTML=`<p>${esc(h.reason||'DSH 还没就绪')}</p><div class="button-row">${h.dshUp?'':'<button type="button" class="button small primary" data-wc-start>一键启动</button>'}<button type="button" class="button small" data-wc-recheck>重新检查</button></div>`;}
+  else if(h){const hiddenRoots=roots().filter(n=>pageState.hidden.includes(n.id));notice.hidden=!hiddenRoots.length;notice.innerHTML=hiddenRoots.length?`<p class="subtle">已移出地图：${hiddenRoots.map(n=>`<button type="button" class="whale-chip" data-finder-restore="${esc(n.id)}">${esc(n.label)} ↺</button>`).join('')}</p>`:'';}
+  else{notice.hidden=false;notice.innerHTML='<p class="subtle">正在确认 DSH…</p>';}
+  const kindLabel=t=>(h?.tasks??[]).find(x=>x.id===t)?.label??'';
+  log.innerHTML=c.messages.map(m=>`<div class="wc-msg ${m.role}">${m.task?`<span class="wc-msg-tag">${esc(kindLabel(m.task)||m.task)}</span>`:''}${m.role==='assistant'?markdown(m.content):esc(m.content)}${m.error?`<div class="wc-msg-err">${esc(m.error)}</div>`:''}</div>`).join('')
+   +(c.turn?`<div class="wc-msg assistant is-thinking"><span class="whale-spin"></span>${esc(c.stage||'正在思考')}${c.tools.length?`<div class="wc-tools">${c.tools.map(t=>`<code>${esc(t)}</code>`).join(' ')}</div>`:''}<button type="button" class="whale-chip" data-wc-cancel>停止</button></div>`:'')
+   +(!c.messages.length&&!c.turn?`<div class="wc-empty">这里的每句话都发给 DSH 里的「鲸鲸启动！ 控制台」会话，回复原样回到这里。<br>选一个标签再说话，它会按客户端说明文档去安装组件、排查问题或改设置。</div>`:'');
+  log.scrollTop=log.scrollHeight;
+  tags.innerHTML=(h?.tasks??[]).map(t=>`<button type="button" class="wc-tag ${c.task===t.id?'is-on':''}" data-wc-task="${esc(t.id)}" title="${esc(t.hint)}">${esc(t.label)}</button>`).join('');
+  const active=(h?.tasks??[]).find(t=>t.id===c.task);
+  pill.hidden=!active;pill.textContent=active?active.label+' ×':'';
+  input.placeholder=active?active.hint:'输入链接添加组件，或直接提问';
+  send.disabled=!!c.turn||!(h?.ready);
+  status.textContent=c.turn?'DSH 正在处理，可以关掉这个窗口，结果会留在这里。':h?.sessionId?'已连接 DSH 会话 · Esc 或点空白处退出':'';
+ }
+ async function sendChat(){
+  const c=chatState(),input=chatEl('wc-input');const text=input.value.trim();if(!text||c.turn)return;
+  if(!c.health?.ready){await refreshChatHealth();if(!c.health?.ready)return;}
+  c.messages.push({role:'user',content:text,task:c.task,at:Date.now()});input.value='';autosize(input);
+  try{const turn=await api('/api/whale/chat',{message:text,task:c.task});c.turn=turn.id;c.stage=turn.stage||'正在思考';c.tools=[];chatSave();renderChat();pollChat();}
+  catch(error){c.messages.push({role:'assistant',content:'',error:error.message,at:Date.now()});chatSave();renderChat();}
+ }
+ async function pollChat(){
+  const c=chatState();if(!c.turn||c.poll)return;
+  c.poll=setInterval(async()=>{
+   if(!c.turn){clearInterval(c.poll);c.poll=0;return;}
+   let t;try{t=await api('/api/whale/chat-turn?id='+encodeURIComponent(c.turn));}catch(error){if(error.status===404){c.messages.push({role:'assistant',content:'',error:'这一轮的结果没有保留下来（DSH 可能重开过）。',at:Date.now()});c.turn=null;chatSave();renderChat();}return;}
+   c.stage=t.stage||'';c.tools=t.tools||[];
+   if(t.done){c.messages.push({role:'assistant',content:t.text||'',error:t.error?(t.error==='cancelled'?'已停止。':t.error==='agent_timeout'?'等了太久，DSH 没有回复完。':`DSH 这一轮没有完成（${t.error}${t.detail?'：'+t.detail:''}）。`):'',at:Date.now()});c.turn=null;c.stage='';c.tools=[];chatSave();clearInterval(c.poll);c.poll=0;}
+   renderChat();
+  },1500);
+ }
+ function autosize(el){el.style.height='auto';el.style.height=Math.min(180,el.scrollHeight)+'px';}
+ function bindChat(){
+  const overlay=chatEl('whale-chatmode');if(!overlay||overlay.dataset.bound)return;overlay.dataset.bound='1';
+  chatEl('wc-backdrop').addEventListener('click',closeChat);
+  chatEl('wc-send').addEventListener('click',sendChat);
+  const input=chatEl('wc-input');
+  input.addEventListener('input',()=>autosize(input));
+  input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendChat();}if(event.key==='Escape'){closeChat();}});
+  overlay.addEventListener('click',event=>{
+   const b=event.target.closest('button');if(!b)return;
+   const c=chatState();
+   if(b.dataset.wcTask){c.task=c.task===b.dataset.wcTask?null:b.dataset.wcTask;chatSave();renderChat();input.focus();return;}
+   if(b.id==='wc-pill'){c.task=null;chatSave();renderChat();input.focus();return;}
+   if(b.hasAttribute('data-wc-cancel')){api('/api/whale/chat-cancel',{}).catch(error=>toast(error.message));return;}
+   if(b.hasAttribute('data-wc-recheck')){refreshChatHealth();return;}
+   if(b.hasAttribute('data-wc-start')){closeChat();document.getElementById('whale-centre')?.click();return;}
+   if(b.dataset.finderRestore){mapApi.setHidden?.(pageState.hidden.filter(id=>id!==b.dataset.finderRestore)).then(renderChat);return;}
+  });
+  window.addEventListener('keydown',event=>{if(event.key==='Escape'&&chatState().open)closeChat();});
+  if(chatState().turn)pollChat();
  }
  async function openLog(file){
   const log=await api('/api/whale/log?file='+encodeURIComponent(file));

@@ -471,7 +471,7 @@ export function createConsole({ root = projectRoot, port = 3210, runner, readerS
       if(route==='/api/updates/check')return reply(200,await updates.check({force:true}));
       if (route === '/api/jobs') return reply(202, startJob(body));
       // read-only or self-contained whale calls (chat, repo scan, key, map layout) may run while a job is active
-      if(['/api/whale/ask','/api/whale/plugin-scan','/api/whale/secret','/api/whale/map','/api/whale/feedback'].includes(route))return reply(200,await whale.handle('POST',route,url,body));
+      if(['/api/whale/ask','/api/whale/plugin-scan','/api/whale/secret','/api/whale/map','/api/whale/feedback','/api/whale/chat','/api/whale/chat-cancel'].includes(route))return reply(200,await whale.handle('POST',route,url,body));
       assertIdle();
       if(whale.isWhaleRoute(route))return reply(200,await whale.handle('POST',route,url,body));
       if(['/api/sticker-manager/import','/api/sticker-manager/edit','/api/sticker-manager/delete'].includes(route))return reply(200,await stickerManager('/'+route.split('/').at(-1),body));

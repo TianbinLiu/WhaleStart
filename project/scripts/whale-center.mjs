@@ -460,6 +460,46 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     return { ok: true, to: data.to ?? FEEDBACK_TO };
   }
 
+  // ---- the chat bar: every message goes to the "鲸鲸启动！ 控制台" session inside the running DSH (dsh-whale-voice's
+  // console service on 7869) and the reply comes back here. Task tags prepend the client doc path and a plan.
+  const CONSOLE_PORT = 7869;
+  const CONSOLE_TASKS = [
+    { id: 'install', label: '安装组件', hint: '粘贴 GitHub 链接或说出想要的功能', prompt: '[任务：安装组件]\n客户端说明：{doc}\n先完整读客户端说明的 §2、§3，再执行：1) 弄清要装的仓库（给了链接就用链接，只给功能描述就先在 dsh.works 插件登记表或 GitHub 上找候选并说明理由）；2) 用 scan_one.py 做只读扫描并把结论告诉主人（veto 不装，review 要讲清 findings）；3) 主人在这条消息里已经明确要求安装时，优先走 state/whale-plugin-pending.json + scripts/whale-plugin.ps1 的客户端安装路径，否则给出计划等主人确认；4) 若插件有设置项或需要对接星图，按 §3「与客户端对接」处理；5) 最后汇报改了什么、哪些要主人点一下。\n主人说：{input}' },
+    { id: 'diagnose', label: '排查问题', hint: '描述现象，它会去读日志和环境检查', prompt: '[任务：排查问题]\n客户端说明：{doc}\n先读客户端说明的 §2、§5、§6，再用文件工具看相关日志与状态（只读；不要删任何文件、不要读密钥文件），必要时调用控制台 API 看环境检查。给出：现象 → 证据（文件与关键行）→ 原因 → 建议主人在客户端点什么或改什么。\n主人说：{input}' },
+    { id: 'config', label: '改设置', hint: '说要改什么，它会改对应的 config/whale-*.json', prompt: '[任务：改设置]\n客户端说明：{doc}\n先读客户端说明的 §4。确定要改的是哪个表单、哪个字段，改运行工作区里对应的 config/whale-*.json（保持字段、类型、范围），改完把改动前后的值列出来；config/wechatagent.json 不要手改，涉及它就告诉主人在客户端哪个圆圈里改。\n主人说：{input}' },
+  ];
+  const consoleToken = () => { const file = whale('daemon-token.txt'); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : ''; };
+  async function consoleCall(route, body) {
+    const token = consoleToken();
+    if (!token) throw fault('对话栏需要 WhaleVoice 组件里的 DSH 插件（dsh-whale-voice），这台机器上还没有。', 503);
+    let response;
+    try {
+      response = await fetch(`http://127.0.0.1:${CONSOLE_PORT}${route}`, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) });
+    } catch { throw fault('连不上 DSH 里的控制台会话。先点一键启动把 DSH 打开并登录；刚重开 DSH 的话等它加载完插件再试。', 503); }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw fault(data.error === 'CONSOLE_BUSY' ? '上一句还在处理中，等它说完再发。' : data.error === 'CONSOLE_PRESET_UNAVAILABLE' ? 'DSH 还没加载控制台预设，完整重开一次 DSH。' : `DSH 会话出错：${data.error ?? response.status}`, response.status === 409 ? 409 : 502);
+    return data;
+  }
+  async function chatHealth() {
+    const status = await getStatus();
+    const dshUp = !!status?.services?.find?.(s => s.id === 'dsh')?.ready;
+    let service = null, error = '';
+    if (dshUp) { try { service = await consoleCall('/health'); } catch (e) { error = e.message; } }
+    const ready = dshUp && !!service?.ok;
+    return { ready, dshUp, running: !!service?.running, sessionId: service?.sessionId ?? null, reason: ready ? '' : !dshUp ? '对话栏要先启动 DSH 并登录：点中间的一键启动。' : error, tasks: CONSOLE_TASKS.map(({ id, label, hint }) => ({ id, label, hint })), doc: path.join(root, 'docs', 'WHALE_CLIENT.md') };
+  }
+  async function chatSend(body = {}) {
+    const input = String(body.message ?? '').trim().slice(0, 12000);
+    if (!input) throw fault('说点什么吧。');
+    const task = CONSOLE_TASKS.find(t => t.id === body.task);
+    const doc = path.join(root, 'docs', 'WHALE_CLIENT.md');
+    const message = task ? task.prompt.replace('{doc}', doc).replace('{input}', input) : input;
+    const turn = await consoleCall('/chat', { message });
+    return { ...turn, task: task?.id ?? null };
+  }
+  const chatTurn = id => consoleCall('/turn?id=' + encodeURIComponent(String(id ?? '')));
+  const chatCancel = () => consoleCall('/cancel', {});
+
   function mapWrite(body = {}) {
     const current = mapRead();
     const next = {
@@ -638,6 +678,10 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     if (method === 'POST' && route === '/api/whale/ask') return ask(body);
     if (method === 'POST' && route === '/api/whale/video-queue') return queueVideo(body);
     if (method === 'POST' && route === '/api/whale/feedback') return feedback(body);
+    if (method === 'GET' && route === '/api/whale/chat-health') return chatHealth();
+    if (method === 'GET' && route === '/api/whale/chat-turn') return chatTurn(url.searchParams.get('id'));
+    if (method === 'POST' && route === '/api/whale/chat') return chatSend(body);
+    if (method === 'POST' && route === '/api/whale/chat-cancel') return chatCancel();
     throw fault('接口不存在。', 404);
   }
 

@@ -10,10 +10,11 @@ import {registerGroupTools} from './group-tools.js';
 import {registerAdminTools} from './admin-tools.js';
 import {registerMomentsTools, momentsAfterSing, startMomentsScheduler} from './moments-tools.js';
 import {startCallService, registerCallTools} from './call-tools.js';
+import {startConsoleService} from './console-tools.js';
 import {registerBiliTools} from './bili-tools.js';
 
 export const name = 'dsh-whale-voice';
-export const inject = ['tools'];
+export const inject = ['tools', 'agents', 'sessions', 'agentPresets'];
 
 const PORT = 7865;
 const MOODS = ['neutral', 'tender', 'happy', 'excited', 'sad', 'shy'];
@@ -221,6 +222,8 @@ export function apply(ctx) {
 
   let stopCalls = components().call ? startCallService(ctx) : null;
   const stopMoments = startMomentsScheduler(ctx);
+  let stopConsole = null;
+  try { stopConsole = startConsoleService(ctx); } catch (error) { fs.appendFileSync(path.join(HOME, 'console.log'), new Date().toISOString() + ' console service failed to start: ' + (error?.message ?? error) + '\n'); }
   // the client's 一键启动组件 switches: reconcile once a minute so a change needs no DSH restart
   const reconcile = setInterval(() => {
     try {
@@ -232,5 +235,5 @@ export function apply(ctx) {
     } catch {}
   }, 60000);
 
-  ctx.effect?.(() => () => { stopped = true; clearInterval(reconcile); stopMoments?.(); stopCalls?.(); dispose?.(); singDispose?.(); for (const d of groupDisposers) d?.(); try { child?.kill(); } catch {} });
+  ctx.effect?.(() => () => { stopped = true; clearInterval(reconcile); stopMoments?.(); stopConsole?.(); stopCalls?.(); dispose?.(); singDispose?.(); for (const d of groupDisposers) d?.(); try { child?.kill(); } catch {} });
 }

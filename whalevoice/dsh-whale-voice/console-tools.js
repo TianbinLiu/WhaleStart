@@ -1,0 +1,137 @@
+// 鲸鲸启动！ 的对话栏: the client's chat bar talks to one real DSH session ("鲸鲸启动！ 控制台"), created and
+// resumed here the same way the WeChat bridge runs its sessions. The session shows up in the DSH app like any
+// other conversation, so what the user types in the client and what the model answers are both visible there.
+// The preset (whale-console, see cordis.patch.yml) carries DSH's own file / shell / job tools, and DSH keeps
+// its own approval flow for them. Only the client (bearer token) can reach this endpoint.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {pathToFileURL} from 'node:url';
+import {HOME, WECHATAGENT, BRIDGE} from './paths.js';
+
+const PORT = 7869;
+const PRESET = 'whale-console';
+const STATE = path.join(HOME, 'state', 'console-session.json');
+const TURN_TIMEOUT_MS = 45 * 60000;
+const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { return fallback; } };
+const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), {recursive: true}); fs.writeFileSync(file, JSON.stringify(value, null, 1)); };
+const token = () => fs.readFileSync(path.join(HOME, 'daemon-token.txt'), 'utf8').trim();
+const log = line => { try { fs.appendFileSync(path.join(HOME, 'console.log'), new Date().toISOString() + ' ' + line + '\n'); } catch {} };
+const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').trim().slice(0, max);
+
+export function assistantReplyText(message) {
+  const blocks = Array.isArray(message?.content) ? message.content : [];
+  if (message?.toolCalls?.length || blocks.some(block => ['tool-call', 'tool_call', 'tool_use'].includes(block.type))) return '';
+  return blocks.filter(block => block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('');
+}
+function modelRoute() {
+  try {
+    const patch = fs.readFileSync(BRIDGE + '/cordis.patch.yml', 'utf8');
+    return {provider: patch.match(/provider:\s*"?([\w.-]+)/)?.[1] ?? 'deepseek-account', model: patch.match(/model:\s*"?([\w.-]+)/)?.[1] ?? 'deepseek-flash'};
+  } catch { return {provider: 'deepseek-account', model: 'deepseek-flash'}; }
+}
+
+export function startConsoleService(ctx) {
+  let llmModule;
+  const loadLlm = async () => (llmModule ??= await import(pathToFileURL(BRIDGE + '/node_modules/@deepseek-ai/dsh-llm/lib/index.js').href));
+  const state = readJson(STATE, {});
+  let pending = null, last = null, starting = null;
+  const view = turn => turn ? {id: turn.id, sessionId: turn.sid, done: turn.done, stage: turn.stage, tools: turn.tools.slice(-6), steps: turn.tools.length, startedAt: turn.startedAt, finishedAt: turn.finishedAt ?? null, text: turn.done ? turn.output?.text ?? '' : '', error: turn.done ? turn.output?.error ?? null : null, detail: turn.done ? turn.output?.detail ?? null : null} : null;
+
+  async function agentFor() {
+    if (starting) return starting;
+    starting = (async () => {
+      const selected = await ctx.agentPresets.resolve(PRESET);
+      if (selected?.id !== PRESET) throw Error('CONSOLE_PRESET_UNAVAILABLE');
+      const {provider, model} = modelRoute();
+      const cwd = path.resolve(WECHATAGENT);
+      let sid = state.sid;
+      const live = sid && ctx.agents.get(sid);
+      if (live) return {sid, agent: live};
+      const setup = async agentCtx => { const mounted = await ctx.agentPresets.mount(agentCtx, PRESET); if (mounted?.id !== PRESET) throw Error('CONSOLE_PRESET_MOUNT_FAILED'); };
+      if (sid) {
+        try { await ctx.agents.resume({resumeSessionId: sid, agentOptions: {provider, model}, setup}); }
+        catch (error) { log('resume failed, starting a fresh session: ' + (error?.message ?? error)); sid = null; }
+      }
+      if (!sid) {
+        sid = 'whale-console-' + crypto.randomBytes(8).toString('hex');
+        await ctx.agents.create({sessionId: sid, meta: {cwd, agentPreset: PRESET}, agentOptions: {provider, model}, setup});
+        state.sid = sid; state.createdAt = Date.now(); writeJson(STATE, state);
+      }
+      try {
+        const registry = ctx.get?.('workspaceRegistry');
+        if (registry?.resolveByPath) { const workspace = await registry.resolveByPath(cwd) ?? await registry.create?.(cwd, '鲸鲸启动！'); await workspace?.attachSession?.(sid); }
+      } catch (error) { log('workspace attach skipped: ' + (error?.message ?? error)); }
+      const agent = ctx.agents.get(sid);
+      if (!agent) throw Error('CONSOLE_AGENT_MISSING');
+      try {
+        const title = '鲸鲸启动！ 控制台', titles = ctx.get?.('sessionTitle');
+        const current = titles?.get?.(agent.session) ?? agent.session.snapshotEvents().filter(event => event.type === 'session/title').at(-1)?.data;
+        if (current?.title !== title) { if (titles?.rename) titles.rename(agent.session, title); else agent.session.append('session/title', {title, messageSeqs: [], source: {kind: 'user'}}); }
+      } catch (error) { log('title skipped: ' + (error?.message ?? error)); }
+      return {sid, agent};
+    })();
+    try { return await starting; } finally { starting = null; }
+  }
+
+  const finish = output => {
+    const turn = pending; if (!turn) return;
+    clearTimeout(turn.timer);
+    turn.done = true; turn.output = output; turn.finishedAt = Date.now(); turn.stage = output.error ? '出错了' : '完成';
+    last = turn; pending = null;
+    log(`turn ${turn.id} ${output.error ? 'error ' + output.error : 'ok ' + (output.text ?? '').length + ' chars'} tools=${turn.tools.length}`);
+  };
+  const disposeEvents = ctx.on('session/event', (session, event) => {
+    if (!pending || String(session.id) !== pending.sid) return;
+    if (event.type === 'turn/start' && pending.turn === undefined) pending.turn = event.data.turn;
+    if (event.type === 'tool/call') { const name = clean(event.data.name ?? event.data.call?.name ?? 'tool', 60); pending.tools.push(name); pending.stage = '正在执行 ' + name; }
+    if (event.type === 'tool/result') pending.stage = '工具已返回，继续思考';
+    if (event.type === 'assistant/message' && event.data.turn === pending.turn) { const text = assistantReplyText(event.data.message); if (text) pending.text = text; }
+    if (event.type === 'turn/end' && event.data.turn === pending.turn) {
+      const reason = event.data.reason?.kind, failure = event.data.reason?.error;
+      finish(reason === 'completed' ? {text: pending.text} : {error: 'turn_' + (reason ?? 'failed'), detail: clean(failure?.message ?? '', 400)});
+    }
+  }, {global: true});
+
+  async function run(message) {
+    if (pending) throw Object.assign(Error('CONSOLE_BUSY'), {status: 409});
+    const {sid, agent} = await agentFor();
+    if (agent.status === 'running') throw Object.assign(Error('CONSOLE_BUSY'), {status: 409});
+    const llm = await loadLlm();
+    const turn = {id: 'c' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), sid, agent, text: '', tools: [], stage: '正在思考', startedAt: Date.now(), done: false, turn: undefined};
+    pending = turn;
+    turn.timer = setTimeout(() => { try { agent.cancel({kind: 'user'}); } catch {} finish({error: 'agent_timeout'}); }, TURN_TIMEOUT_MS);
+    try { agent.followup(llm.createUserMessage({content: [{type: 'text', text: message}], source: {kind: 'whale-console', form: 'relay'}})); }
+    catch (error) { finish({error: 'followup_failed', detail: clean(error?.message, 300)}); throw error; }
+    log(`turn ${turn.id} started (${message.length} chars)`);
+    return view(turn);
+  }
+  function cancel() {
+    const turn = pending; if (!turn) return false;
+    try { turn.agent.cancel({kind: 'user'}); } catch {}
+    finish({error: 'cancelled'}); return true;
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const reply = (code, body) => { if (!res.destroyed) { res.writeHead(code, {'Content-Type': 'application/json; charset=utf-8'}); res.end(JSON.stringify(body)); } };
+    const auth = String(req.headers.authorization ?? ''), expected = 'Bearer ' + token();
+    if (auth.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(auth), Buffer.from(expected))) return reply(401, {error: 'unauthorized'});
+    const url = new URL(req.url, 'http://localhost');
+    try {
+      if (req.method === 'GET' && url.pathname === '/health') return reply(200, {ok: true, sessionId: state.sid ?? null, running: !!pending, preset: PRESET});
+      if (req.method === 'GET' && url.pathname === '/turn') { const id = url.searchParams.get('id'); const turn = [pending, last].find(t => t && t.id === id); return reply(turn ? 200 : 404, turn ? view(turn) : {error: 'turn_not_found'}); }
+      if (req.method === 'POST' && url.pathname === '/cancel') return reply(200, {ok: true, cancelled: cancel()});
+      if (req.method === 'POST' && url.pathname === '/chat') {
+        let raw = ''; for await (const chunk of req) { raw += chunk; if (raw.length > 200000) throw Object.assign(Error('request_too_large'), {status: 413}); }
+        const message = clean(JSON.parse(raw).message, 18000);
+        if (!message) throw Object.assign(Error('empty_message'), {status: 400});
+        return reply(202, await run(message));
+      }
+      reply(404, {error: 'not_found'});
+    } catch (error) { reply(error?.status ?? 503, {error: clean(error?.message ?? error, 200)}); }
+  });
+  server.on('error', error => log('console server error: ' + error.message));
+  server.listen(PORT, '127.0.0.1', () => log('console service on 127.0.0.1:' + PORT));
+  return () => { disposeEvents?.(); if (pending) cancel(); server.close(); };
+}
