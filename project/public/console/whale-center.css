@@ -524,3 +524,5 @@ body.whale-chat-open .whale-mascot,body.whale-chat-open .whale-tray{opacity:0!im
 .wc-tr-think .wc-tr-text{flex:1;min-width:0;color:var(--muted);font-style:italic;white-space:pre-wrap;word-break:break-word;max-height:9em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical}
 .wc-trace-live .wc-tr-think:last-child .wc-tr-text{-webkit-line-clamp:unset;max-height:14em;overflow:auto;display:block}
 .wc-tr-say .wc-tr-text{flex:1;min-width:0;white-space:pre-wrap;word-break:break-word}
+/* 对话模式里的小鲸鱼和主页面左下角一样戴圆形边框 */
+.wc-pet img{border-radius:50%;background:color-mix(in srgb,var(--surface) 86%,transparent);box-shadow:0 0 0 4px var(--surface),0 0 0 6.5px color-mix(in srgb,var(--accent) 40%,transparent),0 18px 34px -16px #0b122680;filter:none}
