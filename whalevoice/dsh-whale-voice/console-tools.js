@@ -52,7 +52,7 @@ export function startConsoleService(ctx) {
       let a = args;
       if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return clean(a, ARG_MAX); } }
       if (!a || typeof a !== 'object') return '';
-      const pick = a.path ?? a.file ?? a.command ?? a.cmd ?? a.pattern ?? a.query ?? a.url ?? a.glob ?? a.target;
+      const pick = a.path ?? a.file_path ?? a.file ?? a.command ?? a.cmd ?? a.pattern ?? a.query ?? a.url ?? a.glob ?? a.target;
       return clean(typeof pick === 'string' ? pick : JSON.stringify(a), ARG_MAX);
     } catch { return ''; }
   };
