@@ -467,11 +467,11 @@ export function createConsole({ root = projectRoot, port = 3210, runner, readerS
       }
       if (req.method !== 'POST') throw fault('接口不存在。', 404);
       if (!req.headers['content-type']?.startsWith('application/json')) throw fault('请使用控制台表单。', 415);
-      const body = await readBody(req,route==='/api/sticker-manager/import'?11300000:128*1024);
+      const body = await readBody(req,route==='/api/sticker-manager/import'?11300000:route==='/api/whale/feedback'?12500000:128*1024);
       if(route==='/api/updates/check')return reply(200,await updates.check({force:true}));
       if (route === '/api/jobs') return reply(202, startJob(body));
       // read-only or self-contained whale calls (chat, repo scan, key, map layout) may run while a job is active
-      if(['/api/whale/ask','/api/whale/plugin-scan','/api/whale/secret','/api/whale/map'].includes(route))return reply(200,await whale.handle('POST',route,url,body));
+      if(['/api/whale/ask','/api/whale/plugin-scan','/api/whale/secret','/api/whale/map','/api/whale/feedback'].includes(route))return reply(200,await whale.handle('POST',route,url,body));
       assertIdle();
       if(whale.isWhaleRoute(route))return reply(200,await whale.handle('POST',route,url,body));
       if(['/api/sticker-manager/import','/api/sticker-manager/edit','/api/sticker-manager/delete'].includes(route))return reply(200,await stickerManager('/'+route.split('/').at(-1),body));

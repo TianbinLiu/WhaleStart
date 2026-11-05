@@ -319,6 +319,7 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
    <div class="whale-mascot" id="whale-mascot"><button type="button" class="whale-pet" id="whale-pet" aria-label="小鲸鱼：显示余额与搜索栏"><img src="/whale-pet/DSniang1.png" alt=""><img class="whale-pet-rua" src="/whale-pet/rua.gif" alt="" hidden></button><div class="whale-mascot-side"><div class="whale-bubble" id="whale-bubble">${esc(mascotLine(centre))}</div></div></div>
    <div class="whale-tray" id="whale-tray"><div class="whale-finder" id="whale-finder"><div class="whale-finder-pop" id="whale-finder-pop" hidden></div><label class="whale-finder-box">${icon('search')}<input id="whale-find" type="search" placeholder="输入链接添加组件，或直接提问" autocomplete="off" spellcheck="false" aria-label="搜索组件或粘贴 GitHub 链接"><kbd>↵</kbd></label></div><div class="whale-balance" id="whale-balance" hidden></div></div>
    <p class="whale-map-hint" id="whale-map-hint">悬停预览 · 点击展开 · Esc 返回上一层 · 点小鲸鱼看余额和搜索（/）</p>
+   <button type="button" class="whale-feedback" id="whale-feedback" title="反馈问题或建议">${icon('chat')}<span>反馈</span></button>
    <div class="whale-legend" aria-hidden="true"><span><i class="dot online"></i>正常</span><span><i class="dot warning"></i>注意</span><span><i class="dot failed"></i>未运行</span><button type="button" class="whale-theme" data-layout-control="theme-button">${icon('moon')}主题</button></div>
   </div>`;
  }
@@ -840,6 +841,7 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
    runAction('whale-plugin-apply');
   }
   mapApi={removeRoot,queuePlugin,openOnboarding,refreshBalance};
+  document.getElementById('whale-feedback')?.addEventListener('click',openFeedback);
   if(finder){
    finder.addEventListener('input',renderFinder);finder.addEventListener('focus',renderFinder);
    finder.addEventListener('blur',()=>setTimeout(renderFinder,160));
@@ -949,6 +951,75 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
  async function toggleComponent(key,on){
   try{const cfg=await api('/api/whale/config?name=components');await api('/api/whale/config',{name:'components',revision:cfg.revision,values:{[key]:on}});delete pageState.configs.components;pageState.overview=await api('/api/whale/overview');await renderPage();toast(on?'已加入一键启动':'一键启动时不再启动它（DSH 里跑着的部分下次重开 DSH 后停）');}
   catch(error){toast(error.message);}
+ }
+ // ---------- 反馈问题或建议：a small mail composer that sends to the support mailbox through the console ----------
+ const FEEDBACK_TO='support@ideahubs.org',FEEDBACK_DRAFT='whale-feedback-draft';
+ const fbState={files:[]};
+ const fbDraft=()=>{try{return JSON.parse(localStorage.getItem(FEEDBACK_DRAFT)||'{}');}catch{return {};}};
+ const fbSaveDraft=()=>{const subject=document.getElementById('fb-subject'),body=document.getElementById('fb-body'),reply=document.getElementById('fb-reply');if(!subject||!body)return;try{localStorage.setItem(FEEDBACK_DRAFT,JSON.stringify({subject:subject.value,html:body.innerHTML,replyTo:reply?.value??''}));}catch{}};
+ const fbHuman=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.round(n/1024)+' KB':n+' B';
+ const fbReadFile=file=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=()=>reject(new Error('读不了这个文件'));r.readAsDataURL(file);});
+ function openFeedback(){
+  const d=fbDraft();fbState.files=[];
+  modal('反馈问题或建议',`<div class="whale-compose">
+   <div class="fb-row"><label>收件人</label><span class="fb-chip">${FEEDBACK_TO}</span></div>
+   <div class="fb-row"><label for="fb-reply">你的邮箱</label><input id="fb-reply" type="email" maxlength="120" placeholder="选填，方便我们回复你" value="${esc(d.replyTo??'')}" autocomplete="email"></div>
+   <div class="fb-row"><label for="fb-subject">主题</label><input id="fb-subject" type="text" maxlength="120" placeholder="一句话说明问题或建议" value="${esc(d.subject??'')}"></div>
+   <div class="fb-toolbar" role="toolbar" aria-label="格式">
+    <button type="button" data-fb-cmd="bold" title="加粗 (Ctrl+B)"><b>B</b></button><button type="button" data-fb-cmd="italic" title="斜体 (Ctrl+I)"><i>I</i></button><button type="button" data-fb-cmd="underline" title="下划线 (Ctrl+U)"><u>U</u></button><button type="button" data-fb-cmd="strikeThrough" title="删除线"><s>S</s></button>
+    <i class="fb-sep"></i><button type="button" data-fb-cmd="insertUnorderedList" title="项目符号">•≡</button><button type="button" data-fb-cmd="insertOrderedList" title="编号">1≡</button><button type="button" data-fb-cmd="formatBlock:blockquote" title="引用">❝</button><button type="button" data-fb-cmd="formatBlock:pre" title="代码块">&lt;/&gt;</button>
+    <i class="fb-sep"></i><button type="button" data-fb-link title="插入链接">🔗</button><button type="button" data-fb-image title="插入图片（也可以直接粘贴或拖进来）">🖼</button><button type="button" data-fb-attach title="添加附件（图片、日志、zip，每个 ≤4MB）">📎</button>
+    <i class="fb-sep"></i><button type="button" data-fb-cmd="removeFormat" title="清除格式">Tx</button>
+   </div>
+   <div class="fb-body" id="fb-body" contenteditable="true" spellcheck="true" data-placeholder="描述一下遇到的问题或你的建议。截图可以直接 Ctrl+V 粘贴进来。">${d.html??''}</div>
+   <ul class="fb-files" id="fb-files" hidden></ul>
+   <label class="whale-check-line"><input type="checkbox" id="fb-diag" checked> 附带诊断信息：客户端版本、系统、环境检查结果和组件开关（不含任何密钥、账号和聊天内容）</label>
+   <input type="file" id="fb-file" multiple hidden accept="image/*,.txt,.log,.md,.json,.pdf,.zip">
+   <input type="file" id="fb-image" multiple hidden accept="image/*">
+   <input type="text" id="fb-website" tabindex="-1" autocomplete="off" aria-hidden="true" class="fb-honey">
+   <div class="modal-actions fb-actions"><span class="subtle" id="fb-status"></span><button type="button" class="button" id="fb-discard">丢弃</button><button type="button" class="button primary" id="fb-send">发送</button></div>
+  </div>`,{className:'whale-compose-modal',beforeClose:()=>{fbSaveDraft();return true;}});
+  const box=document.getElementById('modal-content'),body=box.querySelector('#fb-body'),status=box.querySelector('#fb-status'),list=box.querySelector('#fb-files');
+  const say=(msg,bad=false)=>{status.textContent=msg;status.classList.toggle('is-bad',bad);};
+  body.addEventListener('input',fbSaveDraft);box.querySelector('#fb-subject').addEventListener('input',fbSaveDraft);box.querySelector('#fb-reply').addEventListener('input',fbSaveDraft);
+  box.querySelectorAll('[data-fb-cmd]').forEach(b=>b.addEventListener('mousedown',e=>{e.preventDefault();const [cmd,arg]=b.dataset.fbCmd.split(':');body.focus();document.execCommand(cmd,false,arg??null);fbSaveDraft();}));
+  box.querySelector('[data-fb-link]').addEventListener('mousedown',e=>{e.preventDefault();body.focus();const url=prompt('链接地址','https://');if(url&&/^https?:\/\//.test(url))document.execCommand('createLink',false,url);});
+  const insertImages=async files=>{for(const file of files){if(!file.type.startsWith('image/'))continue;if(file.size>4*1024*1024){say(`图片「${file.name}」超过 4MB，没有插入。`,true);continue;}const src=await fbReadFile(file);body.focus();document.execCommand('insertHTML',false,`<img src="${src}" alt="${esc(file.name)}" data-fb-name="${esc(file.name)}"><br>`);}fbSaveDraft();};
+  const addFiles=async files=>{for(const file of files){if(fbState.files.length>=5){say('最多 5 个附件。',true);break;}if(file.size>4*1024*1024){say(`附件「${file.name}」超过 4MB。`,true);continue;}const data=await fbReadFile(file);fbState.files.push({filename:file.name,contentType:file.type||'application/octet-stream',size:file.size,content:data.split(',')[1]??''});}renderFiles();};
+  const renderFiles=()=>{list.hidden=!fbState.files.length;list.innerHTML=fbState.files.map((f,i)=>`<li><span>📎 ${esc(f.filename)} <small>${fbHuman(f.size)}</small></span><button type="button" class="whale-chip" data-fb-remove="${i}">去掉</button></li>`).join('');};
+  list.addEventListener('click',e=>{const b=e.target.closest('[data-fb-remove]');if(!b)return;fbState.files.splice(Number(b.dataset.fbRemove),1);renderFiles();});
+  box.querySelector('[data-fb-image]').addEventListener('click',()=>box.querySelector('#fb-image').click());
+  box.querySelector('[data-fb-attach]').addEventListener('click',()=>box.querySelector('#fb-file').click());
+  box.querySelector('#fb-image').addEventListener('change',e=>{insertImages([...e.target.files]);e.target.value='';});
+  box.querySelector('#fb-file').addEventListener('change',e=>{addFiles([...e.target.files]);e.target.value='';});
+  body.addEventListener('paste',e=>{const files=[...(e.clipboardData?.files??[])].filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();insertImages(files);return;}const text=e.clipboardData?.getData('text/plain');if(text){e.preventDefault();document.execCommand('insertText',false,text);}});
+  body.addEventListener('drop',e=>{const files=[...(e.dataTransfer?.files??[])];if(!files.length)return;e.preventDefault();insertImages(files.filter(f=>f.type.startsWith('image/')));addFiles(files.filter(f=>!f.type.startsWith('image/')));});
+  body.addEventListener('dragover',e=>e.preventDefault());
+  box.querySelector('#fb-discard').addEventListener('click',()=>{try{localStorage.removeItem(FEEDBACK_DRAFT);}catch{}fbState.files=[];closeModal({force:true});});
+  box.querySelector('#fb-send').addEventListener('click',()=>sendFeedback(box).catch(error=>say(error.message,true)));
+  setTimeout(()=>(box.querySelector('#fb-subject').value?body:box.querySelector('#fb-subject')).focus(),60);
+ }
+ async function sendFeedback(box){
+  const subject=box.querySelector('#fb-subject').value.trim(),replyTo=box.querySelector('#fb-reply').value.trim(),body=box.querySelector('#fb-body'),send=box.querySelector('#fb-send'),status=box.querySelector('#fb-status');
+  const say=(msg,bad=false)=>{status.innerHTML=msg;status.classList.toggle('is-bad',bad);};
+  if(box.querySelector('#fb-website').value)return;
+  if(!subject){say('先写一个主题。',true);box.querySelector('#fb-subject').focus();return;}
+  if(replyTo&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo)){say('邮箱格式不对。',true);return;}
+  const clone=body.cloneNode(true);const attachments=[...fbState.files.map(f=>({filename:f.filename,contentType:f.contentType,content:f.content}))];
+  let n=0;for(const img of clone.querySelectorAll('img')){const src=img.getAttribute('src')||'';const m=/^data:(image\/[\w.+-]+);base64,(.+)$/s.exec(src);if(!m){img.remove();continue;}if(attachments.length>=5){img.replaceWith(document.createTextNode('[图片太多，已省略]'));continue;}n++;const ext=m[1].split('/')[1].replace('jpeg','jpg');const name=(img.dataset.fbName||`截图-${n}.${ext}`).replace(/[\\/:*?"<>|]/g,'_');const id=`inline-${n}`;attachments.push({filename:name,contentType:m[1],content:m[2],contentId:id});img.setAttribute('src','cid:'+id);img.removeAttribute('data-fb-name');img.style.maxWidth='100%';}
+  const html=clone.innerHTML.trim(),text=body.innerText.trim();
+  if(!text&&!n){say('写点内容再发。',true);body.focus();return;}
+  const total=attachments.reduce((s,a)=>s+Math.floor(a.content.length*3/4),0);if(total>8*1024*1024){say(`附件和图片合计 ${fbHuman(total)}，超过 8MB，去掉一些再发。`,true);return;}
+  send.disabled=true;say(attachments.length?`正在发送（${attachments.length} 个附件，${fbHuman(total)}）…`:'正在发送…');
+  try{
+   const result=await api('/api/whale/feedback',{subject,replyTo,text,html,attachments,diagnostics:box.querySelector('#fb-diag').checked});
+   try{localStorage.removeItem(FEEDBACK_DRAFT);}catch{}fbState.files=[];
+   closeModal({force:true});toast(`已发到 ${result.to}，谢谢反馈！`+(replyTo?'有回复会发到你的邮箱。':''));
+  }catch(error){
+   send.disabled=false;
+   const mailto=`mailto:${FEEDBACK_TO}?subject=${encodeURIComponent('[鲸鲸启动！ 反馈] '+subject)}&body=${encodeURIComponent(text.slice(0,1500))}`;
+   say(`${esc(error.message)} <a href="${mailto}">用系统邮件发送 ↗</a>`,true);
+  }
  }
  async function openLog(file){
   const log=await api('/api/whale/log?file='+encodeURIComponent(file));

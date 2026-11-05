@@ -413,6 +413,53 @@ export function createWhaleCenter({ root, backup, getStatus }) {
   }
   const autoReplyTimer = setInterval(autoReplyTick, 60000); autoReplyTimer.unref?.();
 
+  // 「反馈问题或建议」：客户端把一封邮件（正文、内嵌图、附件、可选诊断信息）交给 api.ideahubs.org 转发到支持邮箱。
+  // 密钥、聊天记录、微信 id 一概不随诊断信息走；诊断信息只有版本、系统、环境检查的勾叉和组件开关。
+  const FEEDBACK_URL = process.env.WHALE_FEEDBACK_URL || 'https://api.ideahubs.org/api/support/feedback-mail';
+  const FEEDBACK_TO = 'support@ideahubs.org';
+  async function feedback(body = {}) {
+    const subject = String(body.subject ?? '').trim().slice(0, 120);
+    if (!subject) throw fault('先写一个主题。');
+    const text = String(body.text ?? '').slice(0, 10000);
+    const html = String(body.html ?? '').slice(0, 60000);
+    if (!text.trim() && !html.replace(/<[^>]+>/g, '').trim() && !/<img/i.test(html)) throw fault('写点内容再发。');
+    const replyTo = String(body.replyTo ?? '').trim().slice(0, 120);
+    if (replyTo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo)) throw fault('邮箱格式不对。');
+    const attachments = (Array.isArray(body.attachments) ? body.attachments : []).slice(0, 5).map(a => ({
+      filename: String(a?.filename ?? '附件').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || '附件',
+      contentType: String(a?.contentType ?? 'application/octet-stream').slice(0, 80),
+      content: String(a?.content ?? '').replace(/[\r\n]/g, ''),
+      ...(a?.contentId ? { contentId: String(a.contentId).replace(/[^\w.-]/g, '').slice(0, 80) } : {}),
+    })).filter(a => a.content);
+    let total = 0;
+    for (const a of attachments) {
+      if (!/^[A-Za-z0-9+/=]+$/.test(a.content)) throw fault(`附件「${a.filename}」不是有效的文件内容。`);
+      const bytes = Math.floor(a.content.length * 3 / 4);
+      if (bytes > 4 * 1024 * 1024) throw fault(`附件「${a.filename}」超过 4MB。`);
+      total += bytes;
+    }
+    if (total > 8 * 1024 * 1024) throw fault('附件合计超过 8MB。');
+    const meta = {};
+    if (body.diagnostics !== false) {
+      const dist = optionalJson(path.join(root, 'config', 'distribution.json'));
+      meta['客户端版本'] = String(dist.version ?? '未知').slice(0, 40);
+      meta['系统'] = `${os.type()} ${os.release()} ${os.arch()}`.slice(0, 80);
+      try { const env = envCheck(); meta['环境检查'] = env.checks.map(c => `${c.ok ? '✓' : '✗'}${c.label}`).join(' ').slice(0, 400); } catch {}
+      meta['一键启动组件'] = (Object.entries(componentsOn()).filter(([, on]) => on).map(([k]) => COMPONENT_LABELS[k]).join('、') || '无').slice(0, 200);
+      meta['发送时间'] = new Date().toString().slice(0, 60);
+    }
+    const payload = { app: '鲸鲸启动！', subject, text, ...(html ? { html } : {}), ...(replyTo ? { replyTo } : {}), meta, attachments };
+    let response;
+    try {
+      response = await fetch(FEEDBACK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(90000) });
+    } catch (error) {
+      throw fault(`连不上反馈服务器（${error?.cause?.code ?? error?.name ?? '网络错误'}）。可以改用系统邮件发到 ${FEEDBACK_TO}。`, 502);
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw fault(response.status === 404 ? `反馈服务器还没开通这个入口。可以改用系统邮件发到 ${FEEDBACK_TO}。` : data.message ? `反馈服务器没有接收：${data.message}` : `反馈服务器返回 ${response.status}。`, response.status === 429 ? 429 : 502);
+    return { ok: true, to: data.to ?? FEEDBACK_TO };
+  }
+
   function mapWrite(body = {}) {
     const current = mapRead();
     const next = {
@@ -590,6 +637,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
     if (method === 'POST' && route === '/api/whale/secret') return saveSecret(body);
     if (method === 'POST' && route === '/api/whale/ask') return ask(body);
     if (method === 'POST' && route === '/api/whale/video-queue') return queueVideo(body);
+    if (method === 'POST' && route === '/api/whale/feedback') return feedback(body);
     throw fault('接口不存在。', 404);
   }
 
