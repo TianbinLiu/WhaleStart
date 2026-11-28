@@ -880,7 +880,8 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
    if(pageState.path.length){go([]);return;}
    const mode=centre.dataset.hubMode;
    if(mode==='on')return confirmAction('全部关闭','停止服务并关闭 DSH、语音程序和机器人的微信。群里会收不到回复，直到再次一键启动。你自己的微信不受影响。','全部关闭',()=>{themeWipe(centre,nextTheme());runAction('whale-stop-all');});
-   if(mode!=='busy')preflight().then(ok=>{if(ok){shockwave();themeWipe(centre,nextTheme());runAction('whale-start-all');}}).catch(error=>toast(error.message));
+   if(mode==='busy')return confirmAction('中断启动','一键启动还在进行中（等微信登录或 DSH 就绪）。中断会停止服务并关掉机器人的微信，之后可以再点一次重新启动。','中断',()=>{themeWipe(centre,nextTheme());runAction('whale-stop-all');});
+if(mode!=='busy')preflight().then(ok=>{if(ok){shockwave();themeWipe(centre,nextTheme());runAction('whale-start-all');}}).catch(error=>toast(error.message));
   });
   function paintJobLine(){
    const job=document.getElementById('whale-job');if(!job)return;
@@ -897,7 +898,7 @@ export function createWhaleCenterUI({api,state,escapeHtml:esc,icon,header,empty,
    try{pageState.overview=await api('/api/whale/overview');}catch{return;}
    const centreNow=centreState(pageState.overview);
    if(centre.dataset.hubMode==='busy'&&centreNow.mode==='on')shockwave();
-   centre.dataset.hubMode=map.dataset.mode=centreNow.mode;centre.disabled=centreNow.mode==='busy';
+   centre.dataset.hubMode=map.dataset.mode=centreNow.mode;centre.disabled=false;   // 忙碌时也要能点（用于中断）
    centre.querySelector('strong').textContent=centreNow.title;centre.querySelector('.whale-centre-face span').textContent=centreNow.sub;
    const bubble=document.getElementById('whale-bubble');if(bubble)bubble.textContent=mascotLine(centreNow);
    if(drag)return;  // never rebuild under a circle the owner is dragging

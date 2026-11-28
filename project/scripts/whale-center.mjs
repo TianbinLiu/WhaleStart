@@ -647,7 +647,7 @@ export function createWhaleCenter({ root, backup, getStatus }) {
   // console can give them a longer timeout.
   function command(action) {
     const ps = (file, ...args) => ({ exe: windowsPowerShellExecutable(), args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'console-powershell.ps1'), '-ScriptPath', path.join(root, 'scripts', file), '-ArgumentsBase64', Buffer.from(JSON.stringify(args)).toString('base64')] });
-    if (action === 'whale-start-all') return ps('whale-start-all.ps1');
+    if (action === 'whale-start-all') return { ...ps('whale-start-all.ps1'), timeoutMs: 480000 };   // 启动要等 DSH 与微信登录，3 分钟不够
     if (action === 'whale-stop-all') return ps('whale-stop-all.ps1');
     if (action === 'whale-dsh-restart') return ps('whale-dsh-restart.ps1');
     if (action === 'whale-wechat-login') return ps('whale-start-all.ps1', '-WeChatOnly');
