@@ -25,7 +25,7 @@ const preferenceFile = path.join(dataDirectory, 'window.json');
 let preferences = {};
 try { preferences = JSON.parse(fs.readFileSync(preferenceFile, 'utf8')); } catch {}
 const appearanceStore = createAppearanceStore(dataDirectory, nativeImage);
-let window, tray, consoleApp, origin; let quitting = false, quitApproved=false, quitCheck=null;
+let window, tray, consoleApp, origin; let quitting = false, quitApproved=false, quitCheck=null, forceQuit=false;
 const savePreferences = () => {
   const temp = preferenceFile + '.tmp'; fs.writeFileSync(temp, JSON.stringify(preferences, null, 2)); fs.renameSync(temp, preferenceFile);
 };
@@ -39,8 +39,26 @@ function queryUnsavedChanges() {
     try{window.webContents.send('desktop:check-unsaved',id);}catch{answer(true);}
   });
 }
+  // 退出前统一确认：不管有没有服务在跑，都先问一句
+  const askExit = () => {
+    if (forceQuit) return true;
+    const ans = dialog.showMessageBoxSync(window, {
+      type: 'question',
+      title: '退出鲸鲸启动！',
+      message: '要中止全部服务并关闭吗？',
+      detail: '退出会停止微信机器人、语音、B站等后台服务，并关闭这个窗口。你自己的微信不受影响。',
+      buttons: ['中止服务并退出', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (ans !== 0) return false;
+    forceQuit = true;
+    return true;
+  };
 const shutdown=createShutdownController({
   confirm:async()=>{
+    if(!askExit())return false;
     if(await queryUnsavedChanges()){
       const response=dialog.showMessageBoxSync(window,{type:'question',title:'有未保存的设置',message:'退出会放弃未保存的更改，并停止本实例的后台服务。',buttons:['继续编辑','放弃更改并退出'],defaultId:0,cancelId:0});
       if(response!==1)return false;
@@ -53,7 +71,7 @@ const shutdown=createShutdownController({
     if(window&&!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send('desktop:shutdown-state',state);
     if(tray&&!tray.isDestroyed())tray.setToolTip(state==='stopping'?'鲸鲸启动！ · 正在停止后台服务':'鲸鲸启动！');
   },
-  onError:error=>{quitApproved=false;quitting=false;bringForward();dialog.showErrorBox('退出未完成',error.message+'\n程序已保留，请检查运行日志后重试。');},
+  onError:error=>{const force=dialog.showMessageBoxSync(window,{type:'warning',title:'停止服务没有完成',message:'后台服务没有在预期时间内停下。',detail:error.message+'\n可以强制退出；下次启动会重新接管。',buttons:['强制退出','返回'],defaultId:0,cancelId:1});if(force===0){forceQuit=true;quitting=true;app.quit();return;}quitApproved=false;quitting=false;bringForward();},
 });
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -217,10 +235,10 @@ else {
     if(shutdown.finished||!consoleApp){quitting=true;return;}
     event.preventDefault();quitting=false;
     if(shutdown.running)return;
-    if (consoleApp?.isBusy()) {
-      event.preventDefault(); quitting = false; bringForward();
-      dialog.showMessageBox(window, { type: 'info', title: '操作正在进行', message: '请等待当前操作完成后再退出应用。', buttons: ['知道了'] });
-      return;
+    if (!forceQuit && consoleApp?.isBusy()) {
+      const go = dialog.showMessageBoxSync(window, { type: 'question', title: '退出鲸鲸启动！', message: '还有操作在进行，要中止并退出吗？', detail: '退出会停止正在进行的操作，并关闭后台服务。', buttons: ['中止并退出', '取消'], defaultId: 1, cancelId: 1, noLink: true });
+      if (go !== 0) { bringForward(); return; }
+      forceQuit = true;
     }
     void shutdown.request();
   });
