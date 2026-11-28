@@ -39,7 +39,44 @@ function queryUnsavedChanges() {
     try{window.webContents.send('desktop:check-unsaved',id);}catch{answer(true);}
   });
 }
-const askExit = () => new Promise(resolve => {
+const DISCLAIMER_VERSION = 1;
+  const showDisclaimer = (readOnly = false) => new Promise(resolve => {
+    const panel = new BrowserWindow({
+      width: 620,
+      height: 720,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      parent: readOnly && window && !window.isDestroyed() ? window : undefined,
+      show: false,
+      webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false },
+    });
+    let settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      try { ipcMain.removeAllListeners('disclaimer-answer'); } catch {}
+      try { panel.destroy(); } catch {}
+      resolve(value);
+    };
+    ipcMain.once('disclaimer-answer', (_event, value) => finish(!!value));
+    panel.on('closed', () => finish(readOnly));
+    panel.loadFile(path.join(__dirname, 'disclaimer.html'), readOnly ? { query: { mode: 'read' } } : undefined);
+    panel.once('ready-to-show', () => {
+      try {
+        const area = screen.getPrimaryDisplay().workArea;
+        const [w, h] = panel.getSize();
+        panel.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + (area.height - h) / 2));
+      } catch {}
+      panel.show();
+      panel.focus();
+    });
+  });
+  const askExit = () => new Promise(resolve => {
     if (forceQuit) return resolve(true);
     const panel = new BrowserWindow({
       width: 468,
@@ -261,11 +298,19 @@ else {
       const wait = loadingWindow && !loadingWindow.isDestroyed() ? Math.max(0, 1800 - (Date.now() - (loadingWindow.splashShownAt ?? 0))) : 0;
       setTimeout(() => { if (preferences.maximized) window.maximize(); window.show(); if (loadingWindow && !loadingWindow.isDestroyed()) loadingWindow.destroy(); }, wait);
     };
-    window.once('ready-to-show', () => { revealMainWindow(); });
+    window.once('ready-to-show', async () => {
+    if ((preferences.disclaimer?.version ?? 0) < DISCLAIMER_VERSION) {
+      const accepted = await showDisclaimer(false);
+      if (!accepted) { quitting = true; app.quit(); return; }
+      preferences.disclaimer = { version: DISCLAIMER_VERSION, acceptedAt: Date.now() };
+      savePreferences();
+    }
+    revealMainWindow();
+  });
     window.webContents.on('page-title-updated', event => { event.preventDefault(); window.setTitle('鲸鲸启动！'); });
     tray = new Tray(iconImage.resize({ width: 20, height: 20 }));
     tray.setToolTip('鲸鲸启动！');
-    tray.setContextMenu(Menu.buildFromTemplate([{ label: '打开鲸鲸启动！', click: bringForward }, { type: 'separator' }, { label: '退出应用', click: () => app.quit() }]));
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: '打开鲸鲸启动！', click: bringForward }, { label: '用户协议与风险提醒', click: () => void showDisclaimer(true) }, { type: 'separator' }, { label: '退出应用', click: () => app.quit() }]));
     tray.on('double-click', bringForward); tray.on('click', bringForward);
     await window.loadURL(origin + '/');
   }).catch(error => {
