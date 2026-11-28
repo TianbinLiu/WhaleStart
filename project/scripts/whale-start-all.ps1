@@ -38,6 +38,11 @@ $on = @($labels.Keys | Where-Object { $components[$_] } | ForEach-Object { $labe
 Write-Output ('一键启动组件: ' + $(if ($on.Count) { $on -join '、' } else { '只有微信、DSH 和基础服务' }))
 
 # 1. The matching WeChat client. The user's everyday WeChat is never touched: the two cannot run together.
+# 0.5 缺匹配微信就下载安装（上游发布的 4.1.10.27，约 239 MB）
+if (-not (Test-Path -LiteralPath $botExe)) {
+    Step '没有找到匹配微信，先下载并安装（约 239 MB，第一次会久一点）'
+    & (Join-Path $PSScriptRoot 'whale-wechat-install.ps1') -Install
+}
 Step '检查微信客户端'
 $wechats = @(Get-CimInstance Win32_Process -Filter "Name='Weixin.exe'" | Where-Object { $_.CommandLine -notmatch '--type=|--crashpad-handler' })
 $others = @($wechats | Where-Object { $_.ExecutablePath -ne $botExe })
