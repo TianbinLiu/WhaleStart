@@ -129,8 +129,8 @@ export function createConsole({ root = projectRoot, port = 3210, runner, readerS
   const assertIdle = () => { if(shuttingDown)throw fault('正在退出并停止后台服务，请等待操作完成。',409);if (activeJob || protectingCredential || processRecoveryBusy) throw fault('有操作正在进行，请等它完成后再保存或执行其他操作。', 409); };
   function shutdown() {
     if(shutdownPromise)return shutdownPromise;
-    assertIdle();shuttingDown=true;let output='';
-    shutdownPromise=Promise.resolve().then(()=>execute({...command('stop'),timeoutMs:70000},chunk=>{output=safeText(output+chunk.toString()).slice(-12000);})).then(code=>{
+    if(protectingCredential)throw fault('正在保护凭据，请稍后再退出。',409);shuttingDown=true;   // 有任务在跑也让退出往下走let output='';
+    shutdownPromise=Promise.resolve().then(()=>execute({...command('stop'),timeoutMs:45000},chunk=>{output=safeText(output+chunk.toString()).slice(-12000);})).then(code=>{
       const logDir=path.join(root,'state','logs');fs.mkdirSync(logDir,{recursive:true});
       fs.writeFileSync(path.join(logDir,'shutdown.log'),new Date().toISOString()+'\n'+output+'\nexit='+code+'\n');
       if(code!==0)throw fault('后台服务未能全部停止。请查看运行日志 shutdown.log 后重试退出。',503);

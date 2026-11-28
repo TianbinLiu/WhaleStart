@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>退出鲸鲸启动！</title>
+<style>
+  :root {
+    --ink: #0b1730;
+    --ink-2: #142a52;
+    --line: rgba(150, 190, 255, .22);
+    --text: #eaf2ff;
+    --muted: #9fb6d8;
+    --accent: #6fb2ff;
+    --danger: #ff6b7d;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: transparent;
+    display: flex; align-items: center; justify-content: center;
+    -webkit-user-select: none; user-select: none;
+  }
+  .card {
+    width: 100%; height: 100%;
+    border-radius: 20px;
+    background:
+      radial-gradient(120% 90% at 82% 8%, rgba(90, 150, 255, .35), transparent 60%),
+      radial-gradient(100% 80% at 10% 92%, rgba(40, 90, 190, .35), transparent 62%),
+      linear-gradient(160deg, #0a1428 0%, #0d1d3a 40%, #17335f 100%);
+    background-color: #0a1428;
+    border: 1px solid var(--line);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .06);
+    padding: 26px 28px 22px;
+    display: flex; flex-direction: column;
+    animation: rise .18s ease-out;
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
+  .head { display: flex; align-items: center; gap: 14px; }
+  .avatar {
+    width: 54px; height: 54px; border-radius: 50%;
+    background: rgba(255, 255, 255, .08);
+    border: 1px solid var(--line);
+    display: grid; place-items: center; overflow: hidden; flex: none;
+  }
+  .avatar img { width: 46px; height: 46px; object-fit: contain; }
+  .titles { min-width: 0; }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); letter-spacing: .2px; }
+  .sub { margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .body { margin-top: 18px; font-size: 13px; line-height: 1.75; color: #d7e6ff; }
+  .body strong { color: #fff; font-weight: 600; }
+  .hint { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .actions { margin-top: auto; padding-top: 20px; display: flex; gap: 10px; justify-content: flex-end; }
+  button {
+    font: inherit; font-size: 13px; padding: 9px 18px; border-radius: 11px;
+    border: 1px solid var(--line); background: rgba(255, 255, 255, .06); color: var(--text);
+    cursor: pointer; transition: transform .12s ease, background .15s ease, box-shadow .15s ease;
+  }
+  button:hover { background: rgba(255, 255, 255, .12); }
+  button:active { transform: translateY(1px); }
+  button.primary {
+    border-color: rgba(255, 120, 140, .5);
+    background: linear-gradient(180deg, #ff7b8c, #e2546a);
+    color: #fff; box-shadow: 0 8px 20px rgba(226, 84, 106, .35);
+  }
+  button.primary:hover { background: linear-gradient(180deg, #ff8b9a, #ea5f75); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="t">
+    <div class="head">
+      <div class="avatar"><img id="avatar" src="icon.png" alt="鲸鲸"></div>
+      <div class="titles">
+        <h1 id="t">要中止全部服务并关闭吗？</h1>
+        <div class="sub" id="sub">鲸鲸启动！ · 退出确认</div>
+      </div>
+    </div>
+    <div class="body" id="body">
+      退出会停止<strong>微信机器人、语音、B站</strong>等后台服务，并关闭这个窗口。<br>
+      你自己的微信不受影响。
+    </div>
+    <div class="hint" id="hint">Esc 取消 · Enter 确认退出</div>
+    <div class="actions">
+      <button id="cancel" type="button">取消</button>
+      <button id="ok" class="primary" type="button">中止服务并退出</button>
+    </div>
+  </div>
+<script>
+  const { ipcRenderer } = require('electron');
+
+  // 和鲸鲸界面一致的一声轻提示：两个柔和的音，不刺耳
+  function chime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const now = ctx.currentTime;
+      const play = (freq, at, dur, gain) => {
+        const osc = ctx.createOscillator();
+        const amp = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        amp.gain.setValueAtTime(0, now + at);
+        amp.gain.linearRampToValueAtTime(gain, now + at + 0.03);
+        amp.gain.exponentialRampToValueAtTime(0.0001, now + at + dur);
+        osc.connect(amp).connect(ctx.destination);
+        osc.start(now + at);
+        osc.stop(now + at + dur + 0.02);
+      };
+      play(784, 0, 0.28, 0.08);      // G5
+      play(1046, 0.09, 0.34, 0.06);  // C6
+    } catch {}
+  }
+  chime();
+
+  const done = value => ipcRenderer.send('quit-answer', value);
+  document.getElementById('ok').addEventListener('click', () => done(true));
+  document.getElementById('cancel').addEventListener('click', () => done(false));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') done(false);
+    if (event.key === 'Enter') done(true);
+  });
+  window.addEventListener('focus', () => document.getElementById('cancel').focus());
+</script>
+</body>
+</html>

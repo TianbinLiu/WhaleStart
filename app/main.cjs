@@ -39,33 +39,73 @@ function queryUnsavedChanges() {
     try{window.webContents.send('desktop:check-unsaved',id);}catch{answer(true);}
   });
 }
-  // 退出前统一确认：不管有没有服务在跑，都先问一句
-  const askExit = () => {
-    if (forceQuit) return true;
-    const ans = dialog.showMessageBoxSync(window, {
-      type: 'question',
-      title: '退出鲸鲸启动！',
-      message: '要中止全部服务并关闭吗？',
-      detail: '退出会停止微信机器人、语音、B站等后台服务，并关闭这个窗口。你自己的微信不受影响。',
-      buttons: ['中止服务并退出', '取消'],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
+const askExit = () => new Promise(resolve => {
+    if (forceQuit) return resolve(true);
+    const panel = new BrowserWindow({
+      width: 468,
+      height: 300,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      parent: window && !window.isDestroyed() ? window : undefined,
+      show: false,
+      webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false },
     });
-    if (ans !== 0) return false;
-    forceQuit = true;
-    return true;
-  };
-const shutdown=createShutdownController({
+    let settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      try { ipcMain.removeAllListeners('quit-answer'); } catch {}
+      try { panel.destroy(); } catch {}
+      resolve(value);
+    };
+    ipcMain.once('quit-answer', (_event, value) => {
+      if (value) forceQuit = true;
+      finish(!!value);
+    });
+    panel.on('closed', () => finish(false));
+    panel.loadFile(path.join(__dirname, 'quit.html'));
+    panel.once('ready-to-show', () => {
+      try {
+        if (window && !window.isDestroyed()) {
+          const b = window.getBounds();
+          const [w, h] = panel.getSize();
+          panel.setPosition(Math.round(b.x + (b.width - w) / 2), Math.round(b.y + (b.height - h) / 2));
+        } else if (screen && screen.getPrimaryDisplay) {
+          const area = screen.getPrimaryDisplay().workArea;
+          const [w, h] = panel.getSize();
+          panel.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + (area.height - h) / 2));
+        }
+      } catch {}
+      panel.show();
+      panel.focus();
+    });
+  });
+  const shutdown=createShutdownController({
   confirm:async()=>{
-    if(!askExit())return false;
+    if(!(await askExit()))return false;
     if(await queryUnsavedChanges()){
       const response=dialog.showMessageBoxSync(window,{type:'question',title:'有未保存的设置',message:'退出会放弃未保存的更改，并停止本实例的后台服务。',buttons:['继续编辑','放弃更改并退出'],defaultId:0,cancelId:0});
       if(response!==1)return false;
     }
     quitApproved=true;return true;
   },
-  stop:async()=>{if(consoleApp)await consoleApp.shutdown();},
+  stop:async()=>{
+    if(!consoleApp)return;
+    try{
+      await Promise.race([
+        consoleApp.shutdown(),
+        new Promise((_resolve,reject)=>setTimeout(()=>reject(new Error('stop timeout')),45000)),
+      ]);
+    }catch(error){
+      try{const dir=path.join(dataDirectory,'logs');fs.mkdirSync(dir,{recursive:true});fs.appendFileSync(path.join(dir,'quit-error.log'),new Date().toISOString()+' '+error.message+'\n');}catch{}
+    }
+  },
   finish:()=>{quitting=true;app.quit();},
   onState:state=>{
     if(window&&!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send('desktop:shutdown-state',state);
@@ -235,11 +275,6 @@ else {
     if(shutdown.finished||!consoleApp){quitting=true;return;}
     event.preventDefault();quitting=false;
     if(shutdown.running)return;
-    if (!forceQuit && consoleApp?.isBusy()) {
-      const go = dialog.showMessageBoxSync(window, { type: 'question', title: '退出鲸鲸启动！', message: '还有操作在进行，要中止并退出吗？', detail: '退出会停止正在进行的操作，并关闭后台服务。', buttons: ['中止并退出', '取消'], defaultId: 1, cancelId: 1, noLink: true });
-      if (go !== 0) { bringForward(); return; }
-      forceQuit = true;
-    }
     void shutdown.request();
   });
   app.on('will-quit', () => {
